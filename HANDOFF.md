@@ -106,7 +106,7 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 ## Next
 
 - Later: movies/modules folders if the port reads them, a real database (drift) if mods.json gets slow, export save backups out of app storage.
-- Stage 4: TSLPatcher installs with PyKotor in Chaquopy (see `docs/plan.md`). Needs clean base 2DA/TLK from the user's own install.
+- Stage 4: game file formats in our own Dart code (2DA, TLK, GFF, SSF, ERF/RIM/MOD) under `lib/src/patcher/formats/`, with round-trip tests. Then stage 5 (changes.ini patching) and stage 6 (NWScript compiler). See `docs/plan.md`. The owner chose to write the patcher from scratch: don't read or copy PyKotor, HoloPatcher or TSLPatcher code. Needs clean base 2DA/TLK from the user's own install.
 
 ## Build notes
 
