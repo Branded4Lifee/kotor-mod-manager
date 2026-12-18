@@ -217,3 +217,9 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
   path-like text from the game's native libraries (`apkInfo` method channel gives APK, splits and lib dir;
   libraries are read through Shizuku, scanned on another isolate, then the copy is deleted).
 - Next: pick the music route from the report and the test, then point the installer's stream folders at it.
+- Phone result 2 (Dec 18): normal music everywhere, so neither `files/streammusic` nor override is used for
+  streamed music. OBB music is 8-bit mono 22050 Hz PCM WAV. The game streams through FMOD with its own
+  OBB readers (`g_fmod_mainObb`, `g_fmod_patchObb`, `ObbFile::RWFromFile`). The first code scan stopped
+  at 600 symbol names; it now skips C++/Java symbols, scans whole files and sorts real paths first.
+- Report now also shows swkotor.ini (PC uses its [Alias] section for folder paths), the last 3 logs
+  (matching lines and the tail), override and logs listings, movie names and OBB top-level files.

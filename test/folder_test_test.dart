@@ -61,7 +61,12 @@ void main() {
   test('path text is picked out of a code file', () {
     final bytes = Uint8List.fromList([
       0, ...'%s/streammusic/%s.wav'.codeUnits, 0, 1, ...'hello world'.codeUnits, 0, ...'Override'.codeUnits, 0,
+      ...'_ZN9CExoSound14SetMusicVolumeEfi'.codeUnits, 0, ...'g_fmod_mainObb'.codeUnits, 0,
     ]);
     expect(FolderTest.pathStrings(bytes), ['%s/streammusic/%s.wav', 'Override']);
+  });
+
+  test('log lines about files and failures are picked out', () {
+    expect(FolderTest.logLines(['Starting', 'Failed to open streammusic/04.wav', 'ok']), ['Failed to open streammusic/04.wav']);
   });
 }

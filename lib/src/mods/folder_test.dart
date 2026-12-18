@@ -287,15 +287,41 @@ class FolderTest {
       }
       final waves = entries.where((e) => e.name.toLowerCase().startsWith('streamwaves/')).take(5);
       if (waves.isNotEmpty) out.writeln('Voice names: ${waves.map((e) => e.name).join(', ')}');
+      final movies = entries.where((e) => e.name.toLowerCase().startsWith('movies/'));
+      if (movies.isNotEmpty) out.writeln('Movies: ${movies.map((e) => '${e.name.substring(7)} ${e.size ~/ 1024}K').join(', ')}');
+      final top = entries.where((e) => !e.name.contains('/'));
+      if (top.isNotEmpty) out.writeln('Top level: ${top.map((e) => e.name).join(', ')}');
     }
     out.writeln('\nGame files folder: ${(await bridge.list(_files)).map((e) => e.isDir ? '${e.name}/' : e.name).join(', ')}');
-    for (final d in ['streammusic', 'modules']) {
+    for (final d in ['streammusic', 'modules', game.modFolder, 'logs']) {
       try {
         final list = await bridge.list('$_files/$d');
         out.writeln('files/$d: ${list.length} files, e.g. ${list.take(3).map((e) => e.name).join(', ')}');
       } on Exception {
         out.writeln('files/$d: not there');
       }
+    }
+
+    try {
+      final ini = await bridge.readText('$_files/swkotor.ini');
+      out.writeln('\nswkotor.ini:\n${ini.length > 6000 ? '${ini.substring(0, 6000)}…' : ini}');
+    } on Exception catch (e) {
+      out.writeln('\nswkotor.ini: couldn\'t read it ($e)');
+    }
+    try {
+      final logs = (await bridge.list('$_files/logs')).where((e) => !e.isDir).toList()
+        ..sort((a, b) => a.name.compareTo(b.name));
+      for (final l in logs.reversed.take(3)) {
+        progress('Reading log ${l.name}');
+        final lines = const LineSplitter().convert(await bridge.readText('$_files/logs/${l.name}'));
+        final hits = logLines(lines);
+        out.writeln('\nLog ${l.name} (${l.size} bytes, ${lines.length} lines), matching lines:');
+        hits.take(80).forEach(out.writeln);
+        out.writeln('Last lines:');
+        lines.skip(max(0, lines.length - 25)).forEach(out.writeln);
+      }
+    } on Exception catch (e) {
+      out.writeln('\nLogs: couldn\'t read them ($e)');
     }
 
     final apk = await bridge.apkInfo(package);
@@ -338,8 +364,9 @@ class FolderTest {
       strings.addAll(await _scanFile(local.path));
     }
     if (await local.exists()) await local.delete();
-    out.writeln('\nPath text in the game\'s code (${strings.length}):');
-    for (final s in strings.take(400)) {
+    final sorted = strings.toList()..sort((a, b) => pathRank(a) - pathRank(b));
+    out.writeln('\nPath text in the game\'s code (${strings.length}, best 500):');
+    for (final s in sorted.take(500)) {
       out.writeln(s);
     }
     return out.toString();
@@ -373,11 +400,28 @@ class FolderTest {
     return 'unknown';
   }
 
+  /// Log lines that mention files, folders or failures.
+  static List<String> logLines(List<String> lines) {
+    const words = ['stream', 'music', 'obb', 'alias', 'override', 'module', 'movie', 'lips', 'fail', 'error',
+      'not found', 'missing', 'mount', '.wav', '.bik', 'open'];
+    return [for (final l in lines) if (words.any(l.toLowerCase().contains)) l];
+  }
+
+  /// Sort order for path text: real paths and format strings first, then
+  /// folder names, then the rest.
+  static int pathRank(String s) {
+    final l = s.toLowerCase();
+    if (s.contains('/') || s.contains('%s') || s.contains(':')) return 0;
+    if (l.contains('stream') || l.contains('alias') || l.contains('.ini')) return 1;
+    return 2;
+  }
+
   /// Readable text in a code file that looks like a path or a game folder.
-  static List<String> pathStrings(Uint8List bytes, {int max = 600}) {
+  /// C++ and Java symbol names are left out.
+  static List<String> pathStrings(Uint8List bytes, {int max = 5000}) {
     const words = [
       'stream', 'music', 'override', 'module', 'movie', 'lips', 'obb', '/files', '%s/', '.wav', '.bik', '.mp3',
-      'chitin', 'dialog.tlk', 'patch.', 'main.', 'data/', 'sounds', 'voice',
+      'chitin', 'dialog.tlk', 'patch.', 'main.', 'data/', 'sounds', 'voice', 'alias', '.ini',
     ];
     final found = <String>[];
     final seen = <String>{};
@@ -391,15 +435,15 @@ class FolderTest {
       if (start >= 0 && i - start >= 4 && i - start <= 200) {
         final s = String.fromCharCodes(bytes, start, i);
         final lower = s.toLowerCase();
-        if (words.any(lower.contains) && seen.add(s)) {
+        final symbol = s.startsWith('_Z') || s.startsWith('g_') || s.startsWith('Java_') || s.startsWith('_ZT');
+        if (!symbol && words.any(lower.contains) && seen.add(s)) {
           found.add(s);
           if (found.length >= max) break;
         }
       }
       start = -1;
     }
-    int rank(String s) => s.contains('/') || s.contains('%') ? 0 : 1;
-    found.sort((a, b) => rank(a) - rank(b));
+    found.sort((a, b) => pathRank(a) - pathRank(b));
     return found;
   }
 }
