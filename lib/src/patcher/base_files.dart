@@ -32,7 +32,14 @@ class BaseScan {
   /// BIF files by lower-case file name.
   final bifs = <String, FileSpot>{};
 
-  bool get usable => key != null && bifs.isNotEmpty;
+  /// Loose 2DA and script files (the Android port may keep these outside
+  /// BIFs), by lower-case file name. A later OBB (the patch file) wins.
+  final loose = <String, FileSpot>{};
+
+  int get looseTables => loose.keys.where((n) => n.endsWith('.2da')).length;
+  int get looseScripts => loose.keys.where((n) => n.endsWith('.nss')).length;
+
+  bool get usable => (key != null && bifs.isNotEmpty) || looseTables > 0;
 }
 
 /// What's already copied into the app.
@@ -116,15 +123,60 @@ class BaseFiles {
         scan.notes.add('Couldn\'t read the file list inside ${f.name}: $e');
         continue;
       }
-      scan.notes.add('${f.name} is a zip with ${entries.length} files.');
+      scan.notes.add('${f.name} is a zip with ${entries.length} files. ${_layout(entries)}');
       for (final e in entries) {
-        _note(scan, FileSpot(path, zipEntry: e.name, size: e.size));
+        _note(scan, FileSpot(path, zipEntry: e.name, size: e.size), later: true);
       }
     }
     if (scan.key == null) scan.notes.add('No chitin.key found.');
     if (scan.dialogTlk == null) scan.notes.add('No dialog.tlk found.');
     scan.notes.add('${scan.bifs.length} BIF files found.');
+    scan.notes.add('${scan.looseTables} loose 2DA tables and ${scan.looseScripts} loose scripts found.');
+    if (scan.key != null) await _describeKey(scan);
     return scan;
+  }
+
+  /// A short summary of what a zip holds: the most common file types and
+  /// top-level folders, so an unknown layout can be read from the notes.
+  static String _layout(List<({String name, int size})> entries) {
+    final exts = <String, int>{};
+    final tops = <String, int>{};
+    for (final e in entries) {
+      final name = e.name.toLowerCase();
+      final base = name.split('/').last;
+      final dot = base.lastIndexOf('.');
+      final ext = dot < 0 ? '(none)' : base.substring(dot + 1);
+      exts[ext] = (exts[ext] ?? 0) + 1;
+      final slash = name.indexOf('/');
+      final top = slash < 0 ? '(top level)' : '${name.substring(0, slash)}/';
+      tops[top] = (tops[top] ?? 0) + 1;
+    }
+    String most(Map<String, int> m, int n) {
+      final list = m.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+      return list.take(n).map((e) => '${e.key} ${e.value}').join(', ');
+    }
+
+    return 'Types: ${most(exts, 8)}. Folders: ${most(tops, 6)}.';
+  }
+
+  /// Reads chitin.key to say which BIFs it expects and how many of them
+  /// are on the phone.
+  Future<void> _describeKey(BaseScan scan) async {
+    final tmp = File('$appRoot/tmp/scan-chitin.key');
+    try {
+      await tmp.parent.create(recursive: true);
+      await _fetch(scan.key!, tmp.path);
+      final key = KeyFile.read(await tmp.readAsBytes());
+      final names = [for (final b in key.bifs) b.split(RegExp(r'[\\/]')).last.toLowerCase()];
+      final present = names.where(scan.bifs.containsKey).length;
+      final tables = key.ofType(ResType.fromExtension('2da')!).length;
+      scan.notes.add('chitin.key lists ${names.length} BIFs (for example ${key.bifs.take(3).join(', ')}) '
+          'and $tables 2DA tables; $present of those BIFs are on the phone.');
+    } on Exception catch (e) {
+      scan.notes.add('Couldn\'t read chitin.key: $e');
+    } finally {
+      if (await tmp.exists()) await tmp.delete();
+    }
   }
 
   Future<void> _scanFolder(BaseScan scan, String path, {required int depth}) async {
@@ -146,7 +198,7 @@ class BaseFiles {
     }
   }
 
-  void _note(BaseScan scan, FileSpot spot) {
+  void _note(BaseScan scan, FileSpot spot, {bool later = false}) {
     final name = spot.name;
     if (name == 'chitin.key') {
       scan.key ??= spot;
@@ -154,6 +206,15 @@ class BaseFiles {
       scan.dialogTlk ??= spot;
     } else if (name.endsWith('.bif')) {
       scan.bifs.putIfAbsent(name, () => spot);
+    } else if (name.endsWith('.2da') || name.endsWith('.nss')) {
+      // Skip anything in a save or override folder: those aren't base files.
+      final path = (spot.zipEntry ?? spot.path).toLowerCase();
+      if (path.contains('/override/') || path.startsWith('override/') || path.contains('saves/')) return;
+      if (later) {
+        scan.loose[name] = spot;
+      } else {
+        scan.loose.putIfAbsent(name, () => spot);
+      }
     }
   }
 
@@ -170,46 +231,61 @@ class BaseFiles {
   /// gets short status lines.
   Future<BaseInfo> copyIn(BaseScan scan, void Function(String) progress) async {
     final key = scan.key;
-    if (key == null) throw StateError('No chitin.key found');
+    if (!scan.usable) throw StateError('No base tables found');
     final work = Directory('$dir.tmp');
     if (await work.exists()) await work.delete(recursive: true);
     await Directory('${work.path}/2da').create(recursive: true);
     await Directory('${work.path}/nss').create(recursive: true);
 
-    progress('Reading chitin.key…');
-    await _fetch(key, '${work.path}/chitin.key');
-    final index = KeyFile.read(await File('${work.path}/chitin.key').readAsBytes());
-    final nssType = ResType.fromExtension('nss')!;
-    final wanted = [...index.ofType(ResType.fromExtension('2da')!), ...index.ofType(nssType)];
-    final byBif = <int, List<KeyEntry>>{};
-    for (final e in wanted) {
-      byBif.putIfAbsent(e.bifIndex, () => []).add(e);
-    }
-
     var count = 0;
     var scripts = 0;
-    for (final MapEntry(key: bifIndex, value: entries) in byBif.entries) {
-      if (bifIndex >= index.bifs.length) continue;
-      final bifName = index.bifs[bifIndex].split('/').last.toLowerCase();
-      final spot = scan.bifs[bifName];
-      if (spot == null) {
-        progress('$bifName isn\'t on the phone; skipping ${entries.length} tables.');
-        continue;
+    final nssType = ResType.fromExtension('nss')!;
+    if (key != null && scan.bifs.isNotEmpty) {
+      progress('Reading chitin.key…');
+      await _fetch(key, '${work.path}/chitin.key');
+      final index = KeyFile.read(await File('${work.path}/chitin.key').readAsBytes());
+      final wanted = [...index.ofType(ResType.fromExtension('2da')!), ...index.ofType(nssType)];
+      final byBif = <int, List<KeyEntry>>{};
+      for (final e in wanted) {
+        byBif.putIfAbsent(e.bifIndex, () => []).add(e);
       }
-      progress('Reading $bifName…');
-      final tmp = '${work.path}/$bifName';
-      await _fetch(spot, tmp);
-      final bif = BifFile.read(await File(tmp).readAsBytes());
-      for (final e in entries) {
-        final data = bif.resource(e.resIndex);
-        if (data == null) continue;
-        final isScript = e.key.type == nssType;
-        await File('${work.path}/${isScript ? 'nss' : '2da'}/${e.key.fileName.toLowerCase()}').writeAsBytes(data);
-        isScript ? scripts++ : count++;
+
+      for (final MapEntry(key: bifIndex, value: entries) in byBif.entries) {
+        if (bifIndex >= index.bifs.length) continue;
+        final bifName = index.bifs[bifIndex].split(RegExp(r'[\\/]')).last.toLowerCase();
+        final spot = scan.bifs[bifName];
+        if (spot == null) {
+          progress('$bifName isn\'t on the phone; skipping ${entries.length} tables.');
+          continue;
+        }
+        progress('Reading $bifName…');
+        final tmp = '${work.path}/$bifName';
+        await _fetch(spot, tmp);
+        final bif = BifFile.read(await File(tmp).readAsBytes());
+        for (final e in entries) {
+          final data = bif.resource(e.resIndex);
+          if (data == null) continue;
+          final isScript = e.key.type == nssType;
+          await File('${work.path}/${isScript ? 'nss' : '2da'}/${e.key.fileName.toLowerCase()}').writeAsBytes(data);
+          isScript ? scripts++ : count++;
+        }
+        await File(tmp).delete();
       }
-      await File(tmp).delete();
+      await File('${work.path}/chitin.key').delete();
     }
-    await File('${work.path}/chitin.key').delete();
+
+    // Loose tables and scripts (how the Android port may ship them). They
+    // fill in whatever the BIFs didn't give.
+    var done = 0;
+    for (final MapEntry(key: name, value: spot) in scan.loose.entries) {
+      final isScript = name.endsWith('.nss');
+      final dest = File('${work.path}/${isScript ? 'nss' : '2da'}/$name');
+      if (await dest.exists()) continue;
+      if (done % 50 == 0) progress('Copying loose files ($done of ${scan.loose.length})…');
+      await _fetch(spot, dest.path);
+      done++;
+      isScript ? scripts++ : count++;
+    }
 
     var tlkLines = 0;
     final tlk = scan.dialogTlk;
@@ -219,7 +295,7 @@ class BaseFiles {
       tlkLines = Tlk.read(Uint8List.fromList(await File('${work.path}/dialog.tlk').readAsBytes())).entries.length;
     }
 
-    final info = BaseInfo(twoDas: count, tlkLines: tlkLines, source: key.toString(), time: DateTime.now(), scripts: scripts);
+    final info = BaseInfo(twoDas: count, tlkLines: tlkLines, source: (key ?? scan.loose.values.first).toString(), time: DateTime.now(), scripts: scripts);
     await File('${work.path}/manifest.json').writeAsString(jsonEncode({
       'twoDas': info.twoDas,
       'tlkLines': info.tlkLines,

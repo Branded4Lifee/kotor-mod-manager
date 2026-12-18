@@ -151,3 +151,9 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 ## Build notes
 
 - Maven Central sometimes answers 429 (too many requests) during the Gradle download step. Rerunning the job fixes it.
+
+## Fix: base files from the Android OBB (no BIF files)
+- The Android port's main OBB holds chitin.key and dialog.tlk at its top level but no .bif entries.
+- Look for base files now also collects loose .2da and .nss files from the OBBs (patch OBB wins over main), and notes each zip's layout (top file types and top folders) plus what chitin.key lists and how many of its BIFs are on the phone.
+- Copy works when either BIFs are found or loose 2DA tables exist. Loose files go into base/<game>/2da and nss.
+- Next: read the layout notes from the device to learn where the 2DA tables really live if none are loose.
