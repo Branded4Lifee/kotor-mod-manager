@@ -4,16 +4,23 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.github.junrar.Archive
+import net.sf.sevenzipjbinding.ArchiveFormat
+import net.sf.sevenzipjbinding.ExtractOperationResult
+import net.sf.sevenzipjbinding.PropID
+import net.sf.sevenzipjbinding.SevenZip
+import net.sf.sevenzipjbinding.SevenZipException
+import net.sf.sevenzipjbinding.impl.RandomAccessFileInStream
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import java.io.File
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.nio.charset.Charset
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 /**
  * Copies an archive the user picked into app storage and extracts it to
- * `files/mods/<id>/files/`. Supports .zip, .7z and RAR 4 archives.
+ * `files/mods/<id>/files/`. Supports .zip, .7z and .rar (RAR 4 and RAR 5) archives.
  */
 object ModArchive {
 
@@ -62,10 +69,14 @@ object ModArchive {
         when (detect(file)) {
             Format.ZIP -> unzip(file, outDir)
             Format.SEVEN_ZIP -> un7z(file, outDir)
-            Format.RAR4 -> unrar(file, outDir)
-            Format.RAR5 -> throw IllegalArgumentException(
-                "This is a RAR 5 archive, which can't be opened yet. Repack it as .zip or .7z."
-            )
+            Format.RAR4 -> try {
+                unrar(file, outDir)
+            } catch (e: Exception) {
+                if (e is IllegalArgumentException && e.message?.contains("Password") == true) throw e
+                outDir.listFiles()?.forEach { it.deleteRecursively() }
+                with7zip(file, outDir, ArchiveFormat.RAR)
+            }
+            Format.RAR5 -> with7zip(file, outDir, ArchiveFormat.RAR5)
             Format.UNKNOWN -> throw IllegalArgumentException("Only .zip, .7z and .rar files can be imported")
         }
     }
@@ -159,6 +170,39 @@ object ModArchive {
                 val target = safeTarget(outDir, header.fileName) ?: continue
                 target.parentFile?.mkdirs()
                 target.outputStream().use { rar.extractFile(header, it) }
+            }
+        }
+    }
+
+    /** Opens RAR 5 (and RAR 4 that junrar can't read) with 7-Zip. */
+    private fun with7zip(file: File, outDir: File, format: ArchiveFormat) {
+        RandomAccessFile(file, "r").use { raf ->
+            val archive = try {
+                SevenZip.openInArchive(format, RandomAccessFileInStream(raf))
+            } catch (e: SevenZipException) {
+                throw IllegalArgumentException("This .rar file can't be opened (${e.message}). Repack it as .zip or .7z.")
+            }
+            try {
+                for (i in 0 until archive.numberOfItems) {
+                    if (archive.getProperty(i, PropID.IS_FOLDER) == true) continue
+                    val path = archive.getProperty(i, PropID.PATH) as? String ?: continue
+                    val target = safeTarget(outDir, path) ?: continue
+                    target.parentFile?.mkdirs()
+                    val result = target.outputStream().use { out ->
+                        archive.extractSlow(i) { data ->
+                            out.write(data)
+                            data.size
+                        }
+                    }
+                    if (result != ExtractOperationResult.OK) {
+                        throw IllegalArgumentException(
+                            if (archive.getProperty(i, PropID.ENCRYPTED) == true) "Password-protected archives can't be opened"
+                            else "$path in the archive is damaged ($result)"
+                        )
+                    }
+                }
+            } finally {
+                archive.close()
             }
         }
     }

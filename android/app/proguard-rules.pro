@@ -33,3 +33,7 @@
 -dontwarn org.bouncycastle.**
 -dontwarn com.android.org.conscrypt.**
 -dontwarn org.apache.harmony.xnet.provider.jsse.**
+
+# 7-Zip (RAR 5) is native code that calls back into its Java classes by name.
+-keep class net.sf.sevenzipjbinding.** { *; }
+-dontwarn net.sf.sevenzipjbinding.**

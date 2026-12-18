@@ -7,6 +7,8 @@ import 'dart:typed_data';
 import '../games.dart';
 import '../patcher/formats/erf.dart';
 import '../patcher/formats/gff.dart';
+import '../patcher/base_files.dart';
+import '../patcher/formats/key_bif.dart';
 import '../patcher/formats/res_type.dart';
 import '../shizuku_bridge.dart';
 import 'audio_fix.dart';
@@ -283,6 +285,7 @@ class FolderTest {
     final out = StringBuffer('Game folder report\n');
     final obb = obbDir(storageRoots.first, package);
     final obbModules = <String, List<String>>{}; // modules/<name> in lower case -> 'OBB path|entry' for each OBB
+    final obbModels = <({String path, String entry, int size})>[];
     for (final f in await bridge.list(obb)) {
       if (f.isDir) continue;
       final path = '$obb/${f.name}';
@@ -295,6 +298,7 @@ class FolderTest {
       }
       for (final e in entries) {
         if (e.name.toLowerCase().startsWith('modules/')) (obbModules[e.name.toLowerCase()] ??= []).add('$path|${e.name}');
+        if (e.name.toLowerCase().endsWith('.mdl')) obbModels.add((path: path, entry: e.name, size: e.size));
       }
       final tops = <String, int>{};
       for (final e in entries) {
@@ -365,6 +369,7 @@ class FolderTest {
     out.writeln('\nEverything under the game\'s data folder (saves left out):');
     await _tree(_files.substring(0, _files.lastIndexOf('/')), out, progress, 0);
     await _areaCheck(out, progress, obbModules);
+    await _modelCheck(out, progress, obbModels);
     out.writeln('\nGame files folder: ${(await bridge.list(_files)).map((e) => e.isDir ? '${e.name}/' : e.name).join(', ')}');
     for (final d in ['STREAMMUSIC', 'streammusic', 'modules', 'movies', 'MOVIES', game.modFolder, 'logs']) {
       try {
@@ -450,6 +455,76 @@ class FolderTest {
   /// Compares the game's working copy of each area (files/currentgame)
   /// with the copy in files/modules and the game's own copy in the OBB, to
   /// show which one the game loaded.
+  /// PC KOTOR 1 binary models start with these two numbers after the
+  /// 12-byte file header (the game's own routine addresses).
+  static const pcModelMarks = (4273776, 4216096);
+
+  /// One line about a binary model: its header numbers and whether they
+  /// match the PC KOTOR 1 layout. [mdxSize] is the size of its .mdx, if known.
+  static String describeModel(Uint8List mdl, {int? mdxSize}) {
+    if (mdl.length < 52) return '${mdl.length} bytes, too short for a model';
+    final d = ByteData.sublistView(mdl);
+    final zero = d.getUint32(0, Endian.little);
+    final mdlSize = d.getUint32(4, Endian.little);
+    final mdxHead = d.getUint32(8, Endian.little);
+    final f1 = d.getUint32(12, Endian.little);
+    final f2 = d.getUint32(16, Endian.little);
+    final nameBytes = mdl.sublist(20, 52);
+    final end = nameBytes.indexOf(0);
+    final name = String.fromCharCodes((end < 0 ? nameBytes : nameBytes.sublist(0, end)).where((b) => b >= 32 && b < 127));
+    final pc = zero == 0 && f1 == pcModelMarks.$1 && f2 == pcModelMarks.$2;
+    final sizesOk = mdlSize + 12 == mdl.length;
+    return '${mdl.length} bytes, header $zero/$mdlSize/$mdxHead, routines $f1/$f2, name "$name"'
+        '${mdxSize == null ? '' : ', .mdx $mdxSize bytes${mdxSize == mdxHead ? ' (matches)' : ' (header says $mdxHead)'}'}'
+        ' -> ${pc ? 'same layout as PC KOTOR 1' : 'NOT the PC KOTOR 1 layout'}${sizesOk ? '' : ', sizes differ from PC'}';
+  }
+
+  /// Compares the phone game's own models with the PC model format, to
+  /// learn whether PC model mods can load as they are.
+  Future<void> _modelCheck(StringBuffer out, void Function(String) progress, List<({String path, String entry, int size})> obbModels) async {
+    out.writeln('\nModel check (are the phone\'s models in the PC format?):');
+    out.writeln('  Models loose in the OBBs: ${obbModels.length}'
+        '${obbModels.isEmpty ? '' : ', e.g. ${obbModels.take(4).map((m) => '${m.entry} ${m.size}').join(', ')}'}');
+    for (final m in obbModels.take(2)) {
+      try {
+        progress('Reading ${m.entry}');
+        final tmp = File('${store.root}/folder_test/model.tmp');
+        await tmp.parent.create(recursive: true);
+        await bridge.zipExtract(m.path, m.entry, tmp.path);
+        out.writeln('  ${m.entry}: ${describeModel(await tmp.readAsBytes())}');
+        await tmp.delete();
+      } catch (e) {
+        out.writeln('  ${m.entry}: couldn\'t read it ($e)');
+      }
+    }
+    final base = BaseFiles(bridge, store.root, game, package);
+    final keyFile = File('${base.dir}/chitin.key');
+    if (!await keyFile.exists()) {
+      out.writeln('  The game\'s packed models need the base game files. Copy them in (menu > Base game files), then make the report again.');
+      return;
+    }
+    try {
+      final key = KeyFile.read(await keyFile.readAsBytes());
+      final models = key.ofType(ResType.fromExtension('mdl')!).toList();
+      out.writeln('  Models listed in chitin.key: ${models.length}');
+      if (models.isEmpty) return;
+      final picks = {for (final f in [0.0, 0.25, 0.5, 0.75, 1.0]) models[((models.length - 1) * f).round()]};
+      for (final e in picks) {
+        final name = e.key.fileName;
+        progress('Reading $name');
+        final mdl = await base.resource(name);
+        if (mdl == null) {
+          out.writeln('  $name: couldn\'t read it from its archive');
+          continue;
+        }
+        final mdx = await base.resource('${e.key.resref}.mdx');
+        out.writeln('  $name: ${describeModel(mdl, mdxSize: mdx?.length)}');
+      }
+    } catch (e) {
+      out.writeln('  Couldn\'t read the packed models: $e');
+    }
+  }
+
   Future<void> _areaCheck(StringBuffer out, void Function(String) progress, Map<String, List<String>> obbModules) async {
     out.writeln('\nArea check (which copy the game loaded):');
     List<FsEntry> working;

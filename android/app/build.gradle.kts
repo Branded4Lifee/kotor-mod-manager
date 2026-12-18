@@ -75,6 +75,8 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("org.tukaani:xz:1.10")
     implementation("com.github.junrar:junrar:7.5.5")
+    // RAR5 (and RAR4 that junrar can't read) through 7-Zip, LGPL 2.1 with the unRAR restriction.
+    implementation("com.sorrowblue.sevenzipjbinding:7-Zip-JBinding-4Android:16.02-2.03.1")
 
     // Built-in Wireless debugging (instead of the Shizuku app): libadb-android
     // (used under its Apache 2.0 option) pairs and connects; Conscrypt gives it

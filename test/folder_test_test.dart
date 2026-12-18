@@ -69,4 +69,18 @@ void main() {
   test('log lines about files and failures are picked out', () {
     expect(FolderTest.logLines(['Starting', 'Failed to open streammusic/04.wav', 'ok']), ['Failed to open streammusic/04.wav']);
   });
+
+  test('model check names the PC layout', () {
+    final b = ByteData(60)
+      ..setUint32(4, 48, Endian.little)
+      ..setUint32(8, 100, Endian.little)
+      ..setUint32(12, 4273776, Endian.little)
+      ..setUint32(16, 4216096, Endian.little);
+    final bytes = b.buffer.asUint8List();
+    bytes.setRange(20, 25, 'c_rat'.codeUnits);
+    expect(FolderTest.describeModel(bytes, mdxSize: 100), contains('same layout as PC KOTOR 1'));
+    expect(FolderTest.describeModel(bytes, mdxSize: 100), contains('name "c_rat"'));
+    b.setUint32(12, 1, Endian.little);
+    expect(FolderTest.describeModel(bytes), contains('NOT the PC KOTOR 1 layout'));
+  });
 }

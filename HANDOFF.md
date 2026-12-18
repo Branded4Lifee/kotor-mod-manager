@@ -435,3 +435,8 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - MainActivity `downloadAndImport` (args url, name, meta) starts it and answers when it ends; `onDestroy` calls `DownloadService.detach()`, so a result with no screen left is saved in `files/finished-downloads.json`. `takeFinishedDownloads` hands those out once; `NexusDownloads.collectFinished` adds them on the next start (mods page `_load`). Meta = name, Nexus source, id of the mod it replaces.
 - Android 13+ is asked for notifications the first time a download starts.
 - Untested on the phone.
+
+### RAR5, model check, Community Patch prep (Dec 18)
+- RAR5: `com.sorrowblue.sevenzipjbinding:7-Zip-JBinding-4Android:16.02-2.03.1` (7-Zip 16.02, LGPL 2.1 + unRAR restriction). `ModArchive.with7zip` opens RAR5, and RAR4 that junrar fails on. ProGuard keeps `net.sf.sevenzipjbinding.**`. Untested on the phone; if the native library fails to load, the error says so on import.
+- Game folder report "Model check": models loose in the OBBs (header of two), then five models across chitin.key read from their BZF with their .mdx. `FolderTest.describeModel` prints file header, the two routine numbers and the name, and says whether they match PC KOTOR 1 (4273776/4216096, from memory, not checked against a file here). If the phone's models match, PC model mods should load from override as they are.
+- KOTOR 1 Community Patch: deadlystream.com is blocked from this sandbox, so its installer couldn't be run here. The user installs it on the phone (browser download, then Open with / Share to the app) and sends the installer log. K1CP 1.10 uses HoloPatcher; HoloPatcher's `!OverrideType` key is ignored by our patcher.
