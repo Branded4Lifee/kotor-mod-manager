@@ -350,3 +350,12 @@ If the menu then plays that track, our generated WAV was the problem. If the men
   lines in a label. If the menu breaks, Remove all / turning every mod off takes the file out.
 - Play button on the plan card ("Play KOTOR", or "Apply and play KOTOR" with changes): runs apply, then
   `launchGame` (getLaunchIntentForPackage). It doesn't start the game when the apply had problems.
+
+## Patcher fixes from Jedi from the Start 1.4.0 (Dec 18)
+- Its log failed at `dan13_belaya.dlg: field "2DAMEMORY131" not found` and skipped `StrRef39025` in the
+  replace section of append.tlk.
+- GFF: a 2DAMEMORY token on the left whose slot was set by `!FieldPath` now means "set the field at that
+  path" (`pathSlots` tracks such slots; any other way of setting a slot clears it). So
+  `2DAMEMORY130=2DAMEMORY131` sets a link's Index to a new entry's ListIndex.
+- TLK replace sections: `StrRef<n>=<line>` overwrites dialog.tlk line n.
+- The store-a-field error now names the whole line and what the token held, for the next log.

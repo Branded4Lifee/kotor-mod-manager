@@ -88,6 +88,10 @@ class Patcher {
 
   /// 2DAMEMORY tokens and StrRef tokens, by number.
   final memory = <int, String>{};
+
+  /// Memory slots that hold a field path (kept with `!FieldPath`). In a
+  /// GFF section such a token on the left means "the field at that path".
+  final pathSlots = <int>{};
   final strRefs = <int, int>{};
 
   final _tables = <String, TwoDA>{};
@@ -235,7 +239,8 @@ class Patcher {
         throw PatchError('$file: "${e.key}" points at line ${e.value}, which $file doesn\'t have');
       }
       final slot = _strRe.firstMatch(e.key.trim());
-      final target = int.tryParse(e.key.trim());
+      // Replacing, `StrRef39025=0` names the dialog.tlk line to overwrite.
+      final target = int.tryParse(e.key.trim()) ?? (replace && slot != null ? int.parse(slot.group(1)!) : null);
       if (!replace && slot != null) {
         strRefs[int.parse(slot.group(1)!)] = tlk.append(src.entries[index].copy());
       } else if (target != null) {
@@ -412,6 +417,7 @@ class Patcher {
       final slot = _memSlot(e.key);
       if (slot == null) continue;
       final what = e.value.toLowerCase();
+      pathSlots.remove(slot);
       memory[slot] = what == 'rowindex'
           ? '$row'
           : what == 'rowlabel'
@@ -462,6 +468,7 @@ class Patcher {
       final k = e.key;
       final slot = _memSlot(k);
       if (slot != null) {
+        pathSlots.remove(slot);
         memory[slot] = t.get(rowOf(e.value), label);
       } else if (RegExp(r'^[IiLl].+').hasMatch(k) && !{'columnlabel', 'defaultvalue'}.contains(k.toLowerCase())) {
         t.set(rowOf(k), label, value(e.value));
@@ -534,6 +541,10 @@ class Patcher {
         if (k.startsWith('!')) continue;
         if (k.toLowerCase().startsWith('addfield')) {
           _addField(gff.root, _section(e.value), '');
+        } else if (_memSlot(k) case final slot? when pathSlots.contains(slot)) {
+          // The token holds a field path kept earlier with !FieldPath, so
+          // this sets that field, often to a token like a new entry's index.
+          _modifyField(gff.root, k, e.value, name);
         } else if (_memSlot(k) case final slot?) {
           // Keeps a field's value (or, with !FieldPath, the path itself).
           final path = e.value.trim();
@@ -541,7 +552,10 @@ class Patcher {
             warn('$name: "$k=!FieldPath" only works inside an AddField section; skipped');
             continue;
           }
-          final field = gff.root.resolve(_maybeToken(path)) ?? (throw PatchError('$name: field "$path" not found'));
+          final field = gff.root.resolve(_maybeToken(path)) ??
+              (throw PatchError('$name: field "$path" not found (in the line $k=${e.value.trim()}, '
+                  '$path is "${_maybeToken(path)}")'));
+          pathSlots.remove(slot);
           memory[slot] = _fieldText(field);
         } else {
           _modifyField(gff.root, k, e.value, name);
@@ -632,8 +646,14 @@ class Patcher {
       for (final e in s.entries) {
         final slot = _memSlot(e.key);
         final what = e.value.trim().toLowerCase();
-        if (slot != null && what == 'listindex') memory[slot] = '$index';
-        if (slot != null && what == '!fieldpath') memory[slot] = childPath;
+        if (slot != null && what == 'listindex') {
+          pathSlots.remove(slot);
+          memory[slot] = '$index';
+        }
+        if (slot != null && what == '!fieldpath') {
+          pathSlots.add(slot);
+          memory[slot] = childPath;
+        }
       }
     } else {
       final st = parent as GffStruct;
@@ -662,7 +682,10 @@ class Patcher {
       childPath = path.isEmpty ? label : '$path\\$label';
       for (final e in s.entries) {
         final slot = _memSlot(e.key);
-        if (slot != null && e.value.trim().toLowerCase() == '!fieldpath') memory[slot] = childPath;
+        if (slot != null && e.value.trim().toLowerCase() == '!fieldpath') {
+          pathSlots.add(slot);
+          memory[slot] = childPath;
+        }
       }
     }
 

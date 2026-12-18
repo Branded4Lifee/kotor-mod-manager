@@ -309,7 +309,7 @@ Poisoned=7
     final io = MemIO()
       ..tlk = (Tlk()..append(TlkEntry('zero'))..append(TlkEntry('one'))..append(TlkEntry('two')))
       ..mod['extra.tlk'] = (Tlk()..append(TlkEntry('added'))).write()
-      ..mod['fix.tlk'] = (Tlk()..append(TlkEntry('ONE fixed'))).write();
+      ..mod['fix.tlk'] = (Tlk()..append(TlkEntry('ONE fixed'))..append(TlkEntry('TWO fixed'))).write();
     final r = await run('''
 [TLKList]
 AppendFile0=extra.tlk
@@ -318,6 +318,7 @@ ReplaceFile0=fix.tlk
 StrRef3=0
 [fix.tlk]
 1=0
+StrRef2=1
 [2DAList]
 Table0=appearance.2da
 [appearance.2da]
@@ -327,7 +328,7 @@ RowIndex=0
 race=StrRef3
 ''', io..baseFiles['appearance.2da'] = appearance().toBinary());
     expect(r.failed, isFalse, reason: r.log.join('\n'));
-    expect(r.tlk!.entries.map((e) => e.text), ['zero', 'ONE fixed', 'two', 'added']);
+    expect(r.tlk!.entries.map((e) => e.text), ['zero', 'ONE fixed', 'TWO fixed', 'added']);
     expect(TwoDA.read(r.override['appearance.2da']!).get(0, 'race'), '3');
   });
 
@@ -368,6 +369,41 @@ Value=2DAMEMORY1
     final f = Gff.read(fresh.override['thing.uti']!).root;
     expect(f['Tag'], 'patched');
     expect(f['List'], isNull);
+  });
+
+  test('GFF: a token holding a field path sets that field, as dialogs link new entries', () async {
+    final dlg = GffStruct()
+      ..set('EntryList', GffType.list, <GffStruct>[GffStruct(), GffStruct()])
+      ..set('ReplyList', GffType.list, <GffStruct>[GffStruct()..set('EntriesList', GffType.list, <GffStruct>[])]);
+    final io = MemIO()..baseFiles['talk.dlg'] = Gff('DLG ', dlg).write();
+    final r = await run(r'''
+[GFFList]
+File0=talk.dlg
+[talk.dlg]
+AddField0=link
+AddField1=entry
+2DAMEMORY130=2DAMEMORY131
+[link]
+FieldType=Struct
+Path=ReplyList\0\EntriesList
+TypeId=0
+AddField0=linkindex
+[linkindex]
+FieldType=DWORD
+Label=Index
+Value=0
+2DAMEMORY130=!FieldPath
+[entry]
+FieldType=Struct
+Path=EntryList
+TypeId=ListIndex
+2DAMEMORY131=ListIndex
+''', io);
+    expect(r.failed, isFalse, reason: r.log.join('\n'));
+    final g = Gff.read(r.override['talk.dlg']!).root;
+    expect((g['EntryList'] as List), hasLength(3));
+    final link = ((g['ReplyList'] as List<GffStruct>)[0]['EntriesList'] as List<GffStruct>).single;
+    expect(link['Index'], 2);
   });
 
   test('HACKList: hex offsets and sized values', () async {
