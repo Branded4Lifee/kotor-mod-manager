@@ -282,6 +282,7 @@ class FolderTest {
   Future<String> report(void Function(String) progress) async {
     final out = StringBuffer('Game folder report\n');
     final obb = obbDir(storageRoots.first, package);
+    final obbModules = <String, String>{}; // modules/<name> in lower case -> OBB path
     for (final f in await bridge.list(obb)) {
       if (f.isDir) continue;
       final path = '$obb/${f.name}';
@@ -291,6 +292,9 @@ class FolderTest {
         entries = await bridge.zipList(path);
       } on Exception {
         continue;
+      }
+      for (final e in entries) {
+        if (e.name.toLowerCase().startsWith('modules/')) obbModules.putIfAbsent(e.name.toLowerCase(), () => '$path|${e.name}');
       }
       final tops = <String, int>{};
       for (final e in entries) {
@@ -360,6 +364,7 @@ class FolderTest {
     }
     out.writeln('\nEverything under the game\'s data folder (saves left out):');
     await _tree(_files.substring(0, _files.lastIndexOf('/')), out, progress, 0);
+    await _areaCheck(out, progress, obbModules);
     out.writeln('\nGame files folder: ${(await bridge.list(_files)).map((e) => e.isDir ? '${e.name}/' : e.name).join(', ')}');
     for (final d in ['STREAMMUSIC', 'streammusic', 'modules', 'movies', 'MOVIES', game.modFolder, 'logs']) {
       try {
@@ -442,6 +447,78 @@ class FolderTest {
 
   /// Folders with file counts, and every game-type file with its size,
   /// so movies or lips the game copies out of the OBB turn up.
+  /// Compares the game's working copy of each area (files/currentgame)
+  /// with the copy in files/modules and the game's own copy in the OBB, to
+  /// show which one the game loaded.
+  Future<void> _areaCheck(StringBuffer out, void Function(String) progress, Map<String, String> obbModules) async {
+    out.writeln('\nArea check (which copy the game loaded):');
+    List<FsEntry> working;
+    try {
+      working = [for (final e in await bridge.list('$_files/currentgame')) if (!e.isDir) e];
+    } on Exception {
+      out.writeln('  No currentgame folder. Start a new game, walk a few steps, then make the report again.');
+      return;
+    }
+    if (working.isEmpty) out.writeln('  currentgame is empty. Start a new game, then make the report again.');
+    final tmp = File('${store.root}/folder_test/area.tmp');
+    await tmp.parent.create(recursive: true);
+    Future<Map<String, String>?> hashes(Future<void> Function() fetch) async {
+      try {
+        await fetch();
+        final bytes = await tmp.readAsBytes();
+        await tmp.delete();
+        final entries = bytes.length > 4 && ascii.decode(bytes.sublist(0, 4), allowInvalid: true) == 'RIM '
+            ? Rim.read(bytes).entries
+            : Erf.read(bytes).entries;
+        return {for (final e in entries) e.key.fileName: _hash(e.data)};
+      } on Object {
+        if (await tmp.exists()) await tmp.delete();
+        return null;
+      }
+    }
+
+    for (final w in working) {
+      final name = w.name.toLowerCase();
+      progress('Checking $name');
+      out.writeln('  currentgame/${w.name} ${w.size}');
+      final now = await hashes(() => bridge.copyOut('$_files/currentgame/${w.name}', tmp.path));
+      final mod = await hashes(() => bridge.copyOut('$_files/modules/$name', tmp.path));
+      final spot = obbModules['modules/$name'];
+      final base = spot == null
+          ? null
+          : await hashes(() => bridge.zipExtract(spot.split('|').first, spot.split('|').last, tmp.path));
+      if (now == null) {
+        out.writeln('    couldn\'t read it');
+        continue;
+      }
+      out.writeln('    files/modules copy: ${mod == null ? 'none' : '${mod.length} files'}; game\'s own copy: ${base == null ? 'none' : '${base.length} files'}');
+      for (final e in now.entries) {
+        final m = mod?[e.key], b = base?[e.key];
+        final from = switch ((e.value == m, e.value == b)) {
+          (true, true) => 'same as both',
+          (true, false) => 'the mod\'s copy',
+          (false, true) => 'the game\'s own copy',
+          _ => 'neither (changed while playing)',
+        };
+        out.writeln('    ${e.key}: $from${m != null && b != null && m == b ? ' (the mod didn\'t change it)' : ''}');
+      }
+    }
+    try {
+      final saved = await bridge.list('$_files/gameinprogress');
+      out.writeln('  gameinprogress: ${saved.map((e) => '${e.name} ${e.size}').join(', ')}');
+    } on Exception {
+      // Not there.
+    }
+  }
+
+  static String _hash(Uint8List data) {
+    var h = 0x811c9dc5;
+    for (final b in data) {
+      h = ((h ^ b) * 0x01000193) & 0xffffffff;
+    }
+    return '${data.length}:$h';
+  }
+
   Future<void> _tree(String dir, StringBuffer out, void Function(String) progress, int depth) async {
     if (depth > 5) return;
     List<FsEntry> list;
