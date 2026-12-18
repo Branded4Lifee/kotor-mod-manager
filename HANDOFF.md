@@ -5,7 +5,7 @@ Read this first when picking up the work. Keep it current: update it in the same
 ## Status (2026-12-18)
 
 - **Stage 2, loose-file manager for KOTOR 1: written 2026-12-18, needs a run on the phone.** Import .zip/.7z/.rar, enable, order, apply, uninstall with backups of replaced files. 13 unit tests pass and `flutter analyze` is clean locally.
-- **Next on the phone:** import a small texture or loose-file mod, apply, and check in game that it loads. Key unknown: whether the game reads files that the shell user (Shizuku) wrote into `override`.
+- **Next on the phone:** import `test-mods/kmm-test-magenta-clothes.zip` (12 Basic Clothing TGAs, `p{f,m}bb{s,m,l}{01,02}`, 512x512 24-bit), apply, and check in game that it loads. Key unknown: whether the game reads files that the shell user (Shizuku) wrote into `override`.
 - User only has KOTOR 1. KOTOR 2 work (stage 5) can't be tested on their phone.
 - Stage 1, access test: done. The repo is public so GitHub Actions builds are free. Build setup matches the Flutter 3.50 template: Gradle 9.5, AGP 9.3.1, Kotlin 2.4.20, Java 17.
 - The APK is built by GitHub Actions on every push to `main` and published as the **Latest test build** prerelease.

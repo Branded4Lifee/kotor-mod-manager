@@ -32,6 +32,10 @@ Shizuku stops when the phone restarts. Start it again from the Shizuku app befor
 
 To uninstall, turn a mod off (or delete it) and tap **Apply to game** again. The app only removes files it put there. If a file with the same name was already in `override`, it saves a copy before replacing it and puts it back when the mod is removed. **Remove all mods from the game** in the menu turns everything off in one go.
 
+### Test mod
+
+`test-mods/kmm-test-magenta-clothes.zip` turns the Basic Clothing outfit into a pink and green checker that says MOD OK. It's made from scratch and holds no game files. Import it, apply, then wear Basic Clothing in KOTOR 1 (a new game has some in the footlocker in the first room).
+
 ## Run the access test
 
 The access test is in the top-right menu. Open each game at least once first, so Android creates its folders. Then tap **Run test** next to KOTOR 1 or KOTOR 2. The test:
