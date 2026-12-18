@@ -1,5 +1,6 @@
 package io.github.branded4lifee.kotormodmanager
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -11,6 +12,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -32,6 +34,10 @@ class MainActivity : FlutterActivity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
+
+    /** Short checks and Wireless debugging steps, kept off the main thread and out of the file queue. */
+    private val bg = Executors.newCachedThreadPool()
+    private var pendingNotify: MethodChannel.Result? = null
 
     private var fileService: IFileService? = null
     private var pendingPermission: MethodChannel.Result? = null
@@ -68,7 +74,7 @@ class MainActivity : FlutterActivity() {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            fileService = null
+            if (fileService !is HelperClient) fileService = null
         }
     }
 
@@ -81,16 +87,40 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permissionListener)
-        if (fileService != null) {
+        if (fileService != null && fileService !is HelperClient) {
             runCatching { Shizuku.unbindUserService(serviceArgs, connection, true) }
         }
         io.shutdown()
+        bg.shutdown()
         super.onDestroy()
     }
 
     private fun onCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "status" -> result.success(status())
+            "status" -> background(result) { status() }
+            "helperStart" -> background(result) { Helper.start(applicationContext) }
+            "helperStop" -> background(result) {
+                Helper.stop(applicationContext)
+                if (fileService is HelperClient) fileService = null
+                true
+            }
+            "pairStart" -> pairStart(result)
+            "pairManual" -> {
+                val port = call.argument<Int>("port")
+                val code = call.argument<String>("code")
+                if (port == null || code == null) result.error("BAD_ARGS", "port and code are required", null)
+                else background(result) {
+                    val ok = AdbManager.get(applicationContext).pair("127.0.0.1", port, code.filter { it.isDigit() })
+                    if (!ok) throw IllegalStateException("That code didn't work")
+                    Helper.markPaired(applicationContext, true)
+                    true
+                }
+            }
+            "openDeveloperOptions" -> {
+                val opened = listOf(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS, Settings.ACTION_DEVICE_INFO_SETTINGS)
+                    .any { runCatching { startActivity(Intent(it)) }.isSuccess }
+                result.success(opened)
+            }
             "requestPermission" -> requestPermission(result)
             "bind" -> bind(result)
             "packages" -> result.success(packages(call.argument<List<String>>("names") ?: emptyList()))
@@ -221,7 +251,54 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** Runs [block] on [bg] and answers on the main thread; a thrown message goes to Dart as the error text. */
+    private fun background(result: MethodChannel.Result, block: () -> Any?) {
+        bg.execute {
+            val outcome = runCatching { block() }
+            mainHandler.post {
+                outcome.fold(
+                    onSuccess = { result.success(it) },
+                    onFailure = { result.error("FAILED", it.message ?: it.javaClass.simpleName, null) },
+                )
+            }
+        }
+    }
+
+    private fun pairStart(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            if (pendingNotify != null) {
+                result.error("BUSY", "A permission request is already open", null)
+                return
+            }
+            pendingNotify = result
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFY_REQUEST)
+            return
+        }
+        startPairing(result, true)
+    }
+
+    private fun startPairing(result: MethodChannel.Result, notifications: Boolean) {
+        try {
+            PairingService.start(this)
+            result.success(notifications)
+        } catch (t: Throwable) {
+            result.error("PAIR_FAILED", t.message, null)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != NOTIFY_REQUEST) return
+        val result = pendingNotify ?: return
+        pendingNotify = null
+        startPairing(result, grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+    }
+
     private fun status(): Map<String, Any?> {
+        val helper = Helper.running(applicationContext)
+        val wireless = runCatching { Settings.Global.getInt(contentResolver, "adb_wifi_enabled", 0) == 1 }.getOrDefault(false)
         val running = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
         val preV11 = running && runCatching { Shizuku.isPreV11() }.getOrDefault(false)
         val granted = running && !preV11 && runCatching {
@@ -234,7 +311,10 @@ class MainActivity : FlutterActivity() {
             "version" to if (running) runCatching { Shizuku.getVersion() }.getOrDefault(-1) else -1,
             "serverUid" to if (running) runCatching { Shizuku.getUid() }.getOrDefault(-1) else -1,
             "granted" to granted,
-            "serviceBound" to (fileService?.asBinder()?.pingBinder() == true),
+            "serviceBound" to (if (fileService is HelperClient) helper else fileService?.asBinder()?.pingBinder() == true),
+            "helperRunning" to helper,
+            "adbPaired" to Helper.paired(applicationContext),
+            "wirelessDebugging" to wireless,
             "sdkInt" to Build.VERSION.SDK_INT,
             "androidVersion" to Build.VERSION.RELEASE,
             "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
@@ -261,6 +341,23 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun bind(result: MethodChannel.Result) {
+        // The app's own helper comes first when it's running; Shizuku otherwise.
+        bg.execute {
+            val helper = if (Helper.running(applicationContext)) Helper.client(applicationContext) else null
+            val uid = helper?.let { runCatching { it.uid() }.getOrNull() }
+            mainHandler.post {
+                if (helper != null && uid != null) {
+                    fileService = helper
+                    result.success(uid)
+                } else {
+                    if (fileService is HelperClient) fileService = null
+                    bindShizuku(result)
+                }
+            }
+        }
+    }
+
+    private fun bindShizuku(result: MethodChannel.Result) {
         val existing = fileService
         if (existing != null && existing.asBinder().pingBinder()) {
             result.success(runCatching { existing.uid() }.getOrDefault(-1))
@@ -352,6 +449,7 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "kmm/shizuku"
         private const val PERMISSION_REQUEST = 4201
         private const val IMPORT_REQUEST = 4202
+        private const val NOTIFY_REQUEST = 4203
         private const val SERVICE_VERSION = 4
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
     }

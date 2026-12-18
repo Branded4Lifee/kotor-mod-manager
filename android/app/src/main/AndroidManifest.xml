@@ -1,5 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Wireless debugging: the app talks to the phone's own debugging service and to its helper,
+         both on this phone only (127.0.0.1), and finds the debugging ports with local network discovery. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- The pairing code is typed into a notification while Settings stays open. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
     <!-- Lets the app see whether the games and Shizuku are installed (Android 11+ package visibility). -->
     <queries>
         <package android:name="com.aspyr.swkotor" />
@@ -29,6 +40,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Waits for the Wireless debugging pairing code. -->
+        <service
+            android:name=".PairingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Pairing with Wireless debugging while the Settings pairing screen is open" />
+        </service>
 
         <!-- Receives the Shizuku binder when the app starts. -->
         <provider

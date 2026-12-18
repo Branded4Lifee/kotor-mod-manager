@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'access_test_page.dart';
+import 'access_setup_page.dart';
 import 'games.dart';
 import 'mod_details_page.dart';
 import 'base_files_page.dart';
@@ -150,10 +151,30 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
         });
       });
 
+  /// Makes sure the game's files can be reached: the app's own helper
+  /// (turned on through Wireless debugging when it's paired), or Shizuku.
   Future<bool> _ensureShizuku() async {
     var status = await _bridge.status();
+    if (!status.helperRunning && status.adbPaired && !(status.running && status.granted)) {
+      if (mounted) setState(() => _progressText = 'Turning on game file access…');
+      try {
+        await _bridge.helperStart();
+      } on PlatformException catch (e) {
+        if (!status.running) {
+          _snack(e.message ?? e.code);
+          return false;
+        }
+      }
+      status = await _bridge.status();
+    }
+    if (status.helperRunning) {
+      await _bridge.bind();
+      if (mounted) setState(() => _status = status);
+      return true;
+    }
     if (!status.running) {
-      _snack('Shizuku isn\'t running. Start it in the Shizuku app first.');
+      _snack('Game file access isn\'t set up yet.');
+      _openPage(const AccessSetupPage());
       return false;
     }
     if (!status.granted && !await _bridge.requestPermission()) {
@@ -332,6 +353,8 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
               item(Icons.call_split, 'Conflicts', () => _openPage(ConflictsPage(plan: plan)),
                   sub: '${plan.conflicts.length} shared files'),
             const SectionTitle('Game'),
+            item(Icons.key_outlined, 'Game file access', () => _openPage(const AccessSetupPage()),
+                sub: 'Wireless debugging or Shizuku'),
             item(Icons.save_outlined, 'Save backups',
                 ready ? () => _openPage(SaveBackupsPage(store: store, game: _game, tools: _tools)) : null),
             item(Icons.table_chart_outlined, 'Base game files',
@@ -388,7 +411,7 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
                   game: _game,
                   version: _gameVersion,
                   status: _status,
-                  onOpenTest: () => _openPage(const AccessTestPage()),
+                  onOpenTest: () => _openPage(const AccessSetupPage()),
                 ),
                 if (_busy)
                   ProgressPanel(text: _progressText, value: _progress)
@@ -503,13 +526,14 @@ class _GameCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = status;
     final (String shizuku, Tone shizukuTone) = switch (s) {
-      null => ('Checking Shizuku', Tone.info),
-      _ when !s.shizukuInstalled => ('Shizuku not installed', Tone.bad),
-      _ when !s.running => ('Shizuku not running', Tone.warn),
-      _ when !s.granted => ('Shizuku: asks on Apply', Tone.info),
-      _ => ('Shizuku ready', Tone.good),
+      null => ('Checking access', Tone.info),
+      _ when s.helperRunning => ('File access on', Tone.good),
+      _ when s.running && s.granted => ('Shizuku ready', Tone.good),
+      _ when s.adbPaired => ('Access turns on at Apply', Tone.info),
+      _ when s.running => ('Shizuku: asks on Apply', Tone.info),
+      _ => ('Access not set up', Tone.bad),
     };
-    final needsSetup = s != null && (!s.running || !s.shizukuInstalled);
+    final needsSetup = s != null && !s.helperRunning && !s.adbPaired && !s.running;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),

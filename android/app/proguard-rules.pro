@@ -20,3 +20,16 @@
 -dontwarn java.lang.ProcessHandle
 -dontwarn java.lang.management.**
 -dontwarn javax.annotation.**
+
+# Built-in Wireless debugging. The helper is started by class name with
+# app_process; libadb, its SPAKE2 code and Conscrypt use JNI and reflection.
+-keep class io.github.branded4lifee.kotormodmanager.HelperMain { *; }
+-keep class io.github.branded4lifee.kotormodmanager.Wire { *; }
+-keep class io.github.muntashirakon.** { *; }
+-keep class org.conscrypt.** { *; }
+-keep class org.bouncycastle.** { *; }
+-dontwarn io.github.muntashirakon.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn com.android.org.conscrypt.**
+-dontwarn org.apache.harmony.xnet.provider.jsse.**

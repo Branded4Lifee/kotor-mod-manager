@@ -73,3 +73,10 @@ flutter build apk --release
 ```
 
 See [HANDOFF.md](HANDOFF.md) for how the code is laid out and what comes next, and [docs/plan.md](docs/plan.md) for the full plan.
+
+
+## Third-party code
+
+- [libadb-android](https://github.com/MuntashirAkon/libadb-android), used under the Apache License 2.0 option of its dual licence, for built-in Wireless debugging.
+- Conscrypt (Apache 2.0) and Bouncy Castle (MIT) for its TLS and certificates.
+- Shizuku API (Apache 2.0), commons-compress (Apache 2.0), XZ for Java (public domain), junrar (UnRAR licence).

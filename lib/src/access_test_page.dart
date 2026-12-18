@@ -113,7 +113,7 @@ class _AccessTestPageState extends State<AccessTestPage> with WidgetsBindingObse
   @override
   Widget build(BuildContext context) {
     final s = _status;
-    final ready = s != null && s.running && s.granted;
+    final ready = s != null && s.ready;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Access test'),

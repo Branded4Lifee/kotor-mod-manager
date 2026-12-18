@@ -308,3 +308,15 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - Game folder report (`FolderTest.report`) now lists, for every top folder in each OBB other than music and movies (streamwaves, streamsounds, lips and the rest): file count, file types, subfolders, a few names, and the format and first bytes of three audio samples (smallest over 2 KB, middle, largest up to 8 MB).
 - It also walks the whole `Android/data/com.aspyr.swkotor` folder (saves skipped) and lists game-type files with sizes, to find where movies are kept, since the patch OBB logo swap changed nothing.
 - Next: read the report from the phone, then give sound and voice mods the format the game uses, and choose the movie route.
+
+### Built-in Wireless debugging (Shizuku no longer required)
+- The user asked to drop the need for the Shizuku app. The app now pairs with Wireless debugging itself and starts its own helper process with shell rights, the way Shizuku does. Shizuku still works as a fallback.
+- Library: libadb-android 3.1.1 from JitPack, used under its Apache 2.0 option, with conscrypt-android 2.5.3 and bcpkix-jdk15to18 1.81 (matches libadb's BouncyCastle). JitPack is added to `android/build.gradle.kts`.
+- `AdbManager.kt`: the app's ADB client. RSA key and self-signed certificate made once, kept in noBackupFilesDir/adb.
+- `AdbDiscovery.kt` (`AdbServiceWatcher`): finds `_adb-tls-pairing._tcp` and `_adb-tls-connect._tcp` with NsdManager, and only accepts services whose address belongs to this phone. Connections go to 127.0.0.1.
+- `PairingService.kt`: foreground service (specialUse) with a notification that has an "Enter code" reply box, so the Settings pairing screen stays open. It pairs, then starts the helper.
+- `Helper.kt`: `HelperMain` is started with `CLASSPATH=<apk> setsid app_process … HelperMain <port> <token> <version>`, logs to /data/local/tmp/kmm_helper.log, and serves `FileService` on 127.0.0.1:41877. Every connection must send the app's random token (kept in the app's private prefs). `HelperClient` implements `IFileService` over that port (one connection per call, file data in chunks), so the rest of MainActivity is unchanged. The version is protocol + app lastUpdateTime, so an app update replaces an old helper.
+- MainActivity: `status` now runs off the main thread and adds helperRunning, adbPaired, wirelessDebugging. `bind` uses the helper when it answers, Shizuku otherwise. New calls: helperStart, helperStop, pairStart (asks for notification permission), pairManual(port, code), openDeveloperOptions.
+- Dart: `ShizukuStatus.ready`, bridge methods, `lib/src/access_setup_page.dart` (side menu > Game > Game file access). On Apply the app turns the helper on by itself when it's paired.
+- After a phone restart, Wireless debugging must be on again (Android turns it off without Wi-Fi), and the helper is started again on the next Apply.
+- Not yet tested on a phone.

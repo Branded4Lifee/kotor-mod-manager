@@ -19,6 +19,18 @@ class ShizukuStatus {
   String get androidVersion => (raw['androidVersion'] as String?) ?? '?';
   String get device => (raw['device'] as String?) ?? '?';
 
+  /// The app's own helper, started through Wireless debugging, is running.
+  bool get helperRunning => raw['helperRunning'] == true;
+
+  /// The app has paired with Wireless debugging at least once.
+  bool get adbPaired => raw['adbPaired'] == true;
+
+  /// Wireless debugging is switched on (Android 11+).
+  bool get wirelessDebugging => raw['wirelessDebugging'] == true;
+
+  /// Game files can be reached right now, through the helper or Shizuku.
+  bool get ready => helperRunning || (running && granted);
+
   /// Shizuku runs as root (uid 0) or through ADB (uid 2000).
   String get mode => switch (serverUid) {
         0 => 'root',
@@ -73,6 +85,23 @@ class ShizukuBridge {
   /// or chose "deny and don't ask again".
   Future<bool> requestPermission() async =>
       (await _channel.invokeMethod<bool>('requestPermission')) ?? false;
+
+  /// Connects to Wireless debugging and starts the app's own helper.
+  /// Returns a line for the user; throws [PlatformException] with the reason.
+  Future<String> helperStart() async => (await _channel.invokeMethod<String>('helperStart')) ?? '';
+
+  /// Stops the app's own helper.
+  Future<void> helperStop() => _channel.invokeMethod('helperStop');
+
+  /// Shows the pairing notification. Returns false when notifications are
+  /// turned off for the app, so the code box can't show.
+  Future<bool> pairStart() async => (await _channel.invokeMethod<bool>('pairStart')) ?? false;
+
+  /// Pairs with the port and 6-digit code shown on the pairing screen.
+  Future<void> pairManual(int port, String code) => _channel.invokeMethod('pairManual', {'port': port, 'code': code});
+
+  /// Opens Developer options (or About phone when they're hidden).
+  Future<bool> openDeveloperOptions() async => (await _channel.invokeMethod<bool>('openDeveloperOptions')) ?? false;
 
   /// Starts the file service and returns the uid it runs as.
   Future<int> bind() async => (await _channel.invokeMethod<int>('bind')) ?? -1;
