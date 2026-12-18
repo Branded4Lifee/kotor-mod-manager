@@ -6,7 +6,11 @@ Read this first when picking up the work. Keep it current: update it in the same
 
 - **Stage 1, access test: built (APK published 2026-12-18), waiting for a run on a real phone.** The repo is public so GitHub Actions builds are free. Build setup matches the Flutter 3.50 template: Gradle 9.5, AGP 9.3.1, Kotlin 2.4.20, Java 17.
 - The APK is built by GitHub Actions on every push to `main` and published as the **Latest test build** prerelease.
-- Nothing is confirmed on a device yet. The first report from the access test decides the details of stage 2.
+- **First device report (2026-12-18): KOTOR 1 passed.** Samsung SM-A376U, Android 16 (API 36), Shizuku 13 over wireless debugging, file service uid 2000, KOTOR 1 v1.0.43.
+  - `/storage/emulated/0/Android/data/com.aspyr.swkotor/files` lists, writes, reads back and deletes. Contents: `currentgame`, `futuregame`, `gameinprogress`, `logs`, `saves`, `temp`, `swkotor.ini`. No `override` yet.
+  - `/data/media/0/...` is not visible to the shell user on this phone; use `/storage/emulated/0` only.
+  - OBB folder readable: `main.53.com.aspyr.swkotor.obb` (2.0 GB), `patch.53.com.aspyr.swkotor.obb` (432 MB).
+  - KOTOR 2 not tested yet.
 
 ## Conventions
 
