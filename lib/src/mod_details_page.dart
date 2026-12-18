@@ -4,6 +4,9 @@ import 'games.dart';
 import 'mods/layout.dart';
 import 'mods/mod.dart';
 import 'mods/sync_plan.dart';
+import 'patcher/namespaces.dart';
+import 'patcher/patch_runner.dart';
+import 'patcher/patcher.dart';
 
 /// Shows what's in a mod and lets the user pick which folders to install
 /// when the mod has options.
@@ -11,12 +14,16 @@ class ModDetailsPage extends StatefulWidget {
   const ModDetailsPage({
     super.key,
     required this.mod,
+    this.runner,
     required this.installed,
     required this.plan,
     required this.onChanged,
   });
 
   final Mod mod;
+
+  /// Reads the mod's install options and its last installer log.
+  final PatchRunner? runner;
   final Map<String, InstalledFile> installed;
 
   /// The current plan, read again after each change.
@@ -29,6 +36,34 @@ class ModDetailsPage extends StatefulWidget {
 
 class _ModDetailsPageState extends State<ModDetailsPage> {
   Mod get mod => widget.mod;
+
+  List<PatchOption> _options = const [];
+  SavedPatchLog? _log;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPatcher();
+  }
+
+  Future<void> _loadPatcher() async {
+    final runner = widget.runner;
+    if (runner == null || mod.patcherDir == null) return;
+    final options = await runner.options(mod);
+    final log = await runner.savedLog(mod);
+    if (mounted) {
+      setState(() {
+        _options = options;
+        _log = log;
+      });
+    }
+  }
+
+  Future<void> _setOption(String? id) async {
+    if (id == null) return;
+    setState(() => mod.patchOption = id);
+    await widget.onChanged();
+  }
 
   Future<void> _setRoot(String root, bool on) async {
     final layout = mod.layout;
@@ -81,15 +116,52 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
           const SizedBox(height: 8),
           Text(switch (layout.kind) {
             ModKind.loose => 'Loose-file mod. Its files are copied into the game\'s override folder.',
-            ModKind.patcher => 'This mod uses an installer (TSLPatcher/HoloPatcher). Installer support comes in a '
-                'later stage, so it can\'t be installed yet.',
+            ModKind.patcher => 'This mod uses an installer (a changes.ini). The app runs it on Apply, starting '
+                'from the game\'s base files, and copies what it makes into override.',
             ModKind.unsupported => 'This archive has no files that the game loads from the override folder.',
           }),
           if (layout.kind == ModKind.loose && layout.hasPatcher)
             const Padding(
               padding: EdgeInsets.only(top: 6),
-              child: Text('It also has an installer. Only the loose files are used for now.'),
+              child: Text('It also has an installer, which runs on Apply after its loose files are copied.'),
             ),
+          if (_options.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text('Install option', style: Theme.of(context).textTheme.titleMedium),
+            RadioGroup<String>(
+              groupValue: _options.any((o) => o.id == mod.patchOption) ? mod.patchOption : _options.first.id,
+              onChanged: _setOption,
+              child: Column(
+                children: [
+                  for (final o in _options)
+                    RadioListTile<String>(
+                      value: o.id,
+                      title: Text(o.name),
+                      subtitle: o.description.isEmpty ? null : Text(o.description),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          if (_log case final log?) ...[
+            const SizedBox(height: 16),
+            Text(log.failed ? 'Last install failed' : 'Last install (${log.optionName})',
+                style: Theme.of(context).textTheme.titleMedium),
+            if (log.files.isNotEmpty) Text('Made ${log.files.length} files: ${log.files.join(', ')}', style: small),
+            for (final line in log.log)
+              if (line.level != PatchLevel.info)
+                ListTile(
+                  dense: true,
+                  leading: Icon(line.level == PatchLevel.error ? Icons.error_outline : Icons.warning_amber, size: 18),
+                  title: Text(line.text),
+                ),
+            ExpansionTile(
+              title: const Text('Full log'),
+              children: [
+                for (final line in log.log) ListTile(dense: true, title: Text(line.toString(), style: small)),
+              ],
+            ),
+          ],
           if (installedHere > 0)
             Padding(
               padding: const EdgeInsets.only(top: 6),

@@ -1,0 +1,248 @@
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kotor_mod_manager/src/patcher/formats/binary.dart';
+import 'package:kotor_mod_manager/src/patcher/formats/erf.dart';
+import 'package:kotor_mod_manager/src/patcher/formats/gff.dart';
+import 'package:kotor_mod_manager/src/patcher/formats/res_type.dart';
+import 'package:kotor_mod_manager/src/patcher/formats/ssf.dart';
+import 'package:kotor_mod_manager/src/patcher/formats/tlk.dart';
+import 'package:kotor_mod_manager/src/patcher/formats/twoda.dart';
+import 'package:kotor_mod_manager/src/patcher/ini.dart';
+import 'package:kotor_mod_manager/src/patcher/namespaces.dart';
+import 'package:kotor_mod_manager/src/patcher/patcher.dart';
+
+class MemIO implements PatchIO {
+  final overrideFiles = <String, Uint8List>{};
+  final baseFiles = <String, Uint8List>{};
+  final mod = <String, Uint8List>{};
+  Tlk? tlk;
+
+  @override
+  Future<Uint8List?> inOverride(String name) async => overrideFiles[name];
+  @override
+  Future<Uint8List?> base(String name) async => baseFiles[name];
+  @override
+  Future<Uint8List?> modFile(String name) async => mod[name];
+  @override
+  Future<Tlk?> dialogTlk() async => tlk;
+}
+
+TwoDA appearance() => TwoDA(
+      ['label', 'race', 'modela'],
+      ['0', '1'],
+      [
+        ['Bastila', 'P_Bast', 'P_BastBB'],
+        ['Carth', 'P_Carth', 'P_CarthBB'],
+      ],
+    );
+
+Future<PatchResult> run(String ini, MemIO io) => Patcher(IniFile.parse(ini), io).run();
+
+void main() {
+  test('ini reader ignores case and comments', () {
+    final ini = IniFile.parse('; note\n[Settings]\nKey=Value = x\n[settings]\nOther=1\n');
+    expect(ini['SETTINGS']!['key'], 'Value = x');
+    expect(ini['settings']!['other'], '1');
+  });
+
+  test('namespaces list the install options', () {
+    final opts = PatchOption.listFrom(IniFile.parse(
+        '[Namespaces]\nNamespace1=light\nNamespace2=dark\n[light]\nIniName=changes.ini\nDataPath=Light Side\nName=Light\n[dark]\nIniName=dark.ini\nName=Dark\nDescription=Evil\n'));
+    expect(opts.map((o) => o.id), ['light', 'dark']);
+    expect(opts.first.dataPath, 'Light Side');
+    expect(opts.last.iniName, 'dark.ini');
+    expect(opts.last.description, 'Evil');
+  });
+
+  test('2DA rows: add, change, copy, column, tokens and exclusive', () async {
+    final io = MemIO()..baseFiles['appearance.2da'] = appearance().toBinary();
+    final r = await run('''
+[2DAList]
+Table0=appearance.2da
+[appearance.2da]
+AddRow0=new_row
+ChangeRow0=fix_carth
+CopyRow0=copy_bast
+AddRow1=again
+AddColumn0=col
+[new_row]
+label=Juhani
+race=P_Juhani
+2DAMEMORY1=RowIndex
+[fix_carth]
+RowLabel=1
+modela=P_CarthNew
+[copy_bast]
+RowIndex=0
+label=Bastila2
+2DAMEMORY2=RowLabel
+[again]
+ExclusiveColumn=label
+label=Juhani
+modela=2DAMEMORY1
+[col]
+ColumnLabel=newcol
+DefaultValue=****
+I0=yes
+L1=2DAMEMORY2
+2DAMEMORY3=I0
+''', io);
+    expect(r.failed, isFalse, reason: r.log.join('\n'));
+    final t = TwoDA.read(r.override['appearance.2da']!);
+    expect(t.rowCount, 4);
+    expect(t.get(2, 'race'), 'P_Juhani');
+    expect(t.get(2, 'modela'), '2', reason: 'exclusive row was updated, not added again');
+    expect(t.get(1, 'modela'), 'P_CarthNew');
+    expect(t.get(3, 'race'), 'P_Bast');
+    expect(t.get(3, 'label'), 'Bastila2');
+    expect(t.rowLabels[3], '3');
+    expect(t.get(0, 'newcol'), 'yes');
+    expect(t.get(1, 'newcol'), '3');
+    expect(t.get(2, 'newcol'), '');
+  });
+
+  test('earlier mods in override come before the base copy', () async {
+    final changed = appearance()..addRow('2', {'label': 'Mission'});
+    final io = MemIO()
+      ..baseFiles['appearance.2da'] = appearance().toBinary()
+      ..overrideFiles['appearance.2da'] = changed.toBinary();
+    final r = await run('[2DAList]\nTable0=appearance.2da\n[appearance.2da]\nAddRow0=a\n[a]\nlabel=Zaalbar\nRowLabel=high()\n', io);
+    final t = TwoDA.read(r.override['appearance.2da']!);
+    expect(t.rowCount, 4);
+    expect(t.rowLabels.last, '3');
+  });
+
+  test('TLK lines get StrRefs that later sections use', () async {
+    final append = Tlk()..append(TlkEntry('New item'))..append(TlkEntry('Its description'));
+    final io = MemIO()
+      ..tlk = (Tlk()..append(TlkEntry('a'))..append(TlkEntry('b')))
+      ..mod['append.tlk'] = append.write()
+      ..baseFiles['appearance.2da'] = appearance().toBinary();
+    final r = await run('''
+[TLKList]
+StrRef0=1
+StrRef1=0
+[2DAList]
+Table0=appearance.2da
+[appearance.2da]
+ChangeRow0=c
+[c]
+RowIndex=0
+race=StrRef1
+''', io);
+    expect(r.failed, isFalse, reason: r.log.join('\n'));
+    expect(r.tlk!.entries.length, 4);
+    expect(r.tlk!.entries[2].text, 'Its description');
+    expect(r.tlk!.entries[3].text, 'New item');
+    expect(TwoDA.read(r.override['appearance.2da']!).get(0, 'race'), '3');
+    expect(io.tlk!.entries.length, 2, reason: 'the base copy is left alone');
+  });
+
+  test('install list: File keeps, Replace overwrites, modules get the file', () async {
+    final module = Erf(fileType: 'MOD ')..put(ResKey('module', 2014), Uint8List(1));
+    final io = MemIO()
+      ..overrideFiles['a.tga'] = Uint8List(1)
+      ..mod['a.tga'] = Uint8List(2)
+      ..mod['b.tga'] = Uint8List(3)
+      ..mod['c.uti'] = Uint8List(4)
+      ..mod['danm13.mod'] = module.write();
+    final r = await run('''
+[InstallList]
+install_folder0=Override
+install_folder1=Modules\\danm13.mod
+[install_folder0]
+File0=a.tga
+Replace0=b.tga
+[install_folder1]
+File0=c.uti
+''', io);
+    expect(r.override.containsKey('a.tga'), isFalse);
+    expect(r.override['b.tga']!.length, 3);
+    expect(r.log.any((l) => l.level == PatchLevel.warning && l.text.contains('a.tga')), isTrue);
+    final mod = Erf.read(r.modules['danm13.mod']!);
+    expect(mod.find(ResKey('c', 2025))!.data.length, 4);
+  });
+
+  test('GFF: change fields, localized text and add structs to lists', () async {
+    final item = GffStruct()
+      ..set('Tag', GffType.string, 'old')
+      ..set('Cost', GffType.dword, 10)
+      ..set('LocalizedName', GffType.locString, LocString(strRef: 5))
+      ..set('PropertiesList', GffType.list, <GffStruct>[]);
+    final io = MemIO()
+      ..mod['item.uti'] = Gff('UTI ', item).write()
+      ..tlk = (Tlk()..append(TlkEntry('x')))
+      ..mod['append.tlk'] = (Tlk()..append(TlkEntry('Name'))).write();
+    final r = await run('''
+[TLKList]
+StrRef0=0
+[GFFList]
+File0=item.uti
+[item.uti]
+Tag=new_tag
+Cost=250
+LocalizedName(strref)=StrRef0
+LocalizedName(lang0)=Fancy Blade
+AddField0=prop
+[prop]
+FieldType=Struct
+Path=PropertiesList
+TypeId=0
+2DAMEMORY4=ListIndex
+AddField0=propname
+[propname]
+FieldType=Word
+Label=PropertyName
+Value=45
+''', io);
+    expect(r.failed, isFalse, reason: r.log.join('\n'));
+    final g = Gff.read(r.override['item.uti']!).root;
+    expect(g['Tag'], 'new_tag');
+    expect(g['Cost'], 250);
+    final name = g['LocalizedName'] as LocString;
+    expect(name.strRef, 1);
+    expect(name.strings[0], 'Fancy Blade');
+    final props = g['PropertiesList'] as List<GffStruct>;
+    expect(props.single['PropertyName'], 45);
+  });
+
+  test('SSF slots by name, scripts without a compiler, missing tokens fail', () async {
+    final io = MemIO()
+      ..mod['c.ssf'] = Ssf(List.filled(28, -1)).write()
+      ..mod['k_hello.ncs'] = Uint8List(3)
+      ..tlk = Tlk()
+      ..mod['append.tlk'] = (Tlk()..append(TlkEntry('Yell'))).write();
+    final r = await run('''
+[TLKList]
+StrRef0=0
+[CompileList]
+File0=k_hello.nss
+File1=k_bye.nss
+[SSFList]
+File0=c.ssf
+[c.ssf]
+Battlecry 1=StrRef0
+Poisoned=7
+''', io);
+    expect(Ssf.read(r.override['c.ssf']!).slots[0], 0);
+    expect(Ssf.read(r.override['c.ssf']!).slots[27], 7);
+    expect(r.override.containsKey('k_hello.ncs'), isTrue);
+    expect(r.uncompiled, ['k_bye.nss']);
+
+    final bad = await run('[2DAList]\nTable0=appearance.2da\n[appearance.2da]\nChangeRow0=c\n[c]\nRowIndex=0\nrace=2DAMEMORY9\n',
+        MemIO()..baseFiles['appearance.2da'] = appearance().toBinary());
+    expect(bad.failed, isTrue);
+    expect(bad.override, isEmpty);
+  });
+
+  test('HACKList writes a value high byte first', () async {
+    final io = MemIO()..mod['s.ncs'] = Uint8List(8);
+    final r = await run('[HACKList]\nFile0=s.ncs\n[s.ncs]\n4=258\n', io);
+    expect(r.override['s.ncs'], [0, 0, 0, 0, 1, 2, 0, 0]);
+  });
+
+  test('text is kept as single bytes', () {
+    expect(decodeText(encodeText('Café')), 'Café');
+  });
+}

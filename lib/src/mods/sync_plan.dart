@@ -1,3 +1,4 @@
+import '../patcher/patch_runner.dart';
 import 'mod.dart';
 
 /// A file the app put into the game's mod folder.
@@ -36,12 +37,16 @@ class InstalledFile {
 
 /// A file that should be in the game folder, and the mod it comes from.
 class WantedFile {
-  const WantedFile(this.name, this.mod, this.file);
+  const WantedFile(this.name, this.mod, this.file, {this.source});
 
   /// Lowercase file name in the game folder.
   final String name;
   final Mod mod;
   final ModFile file;
+
+  /// Where the file is in app storage when an installer made it; null for
+  /// a file straight from the mod's archive.
+  final String? source;
 }
 
 /// The difference between the enabled mods and what's in the game folder.
@@ -50,7 +55,11 @@ class SyncPlan {
 
   /// Works out what to copy and delete. [mods] is the load order: when two
   /// enabled mods have a file with the same name, the later mod wins.
-  factory SyncPlan.build(List<Mod> mods, Map<String, InstalledFile> installed) {
+  ///
+  /// [patched] holds installer output by mod id. It comes after that mod's
+  /// loose files, so it wins over them.
+  factory SyncPlan.build(List<Mod> mods, Map<String, InstalledFile> installed,
+      {Map<String, List<PatchedFile>> patched = const {}}) {
     final wanted = <String, WantedFile>{};
     final providers = <String, List<Mod>>{};
     for (final mod in mods) {
@@ -59,6 +68,11 @@ class SyncPlan {
         wanted[name] = WantedFile(name, mod, file);
         providers.putIfAbsent(name, () => []).add(mod);
       });
+      for (final p in patched[mod.id] ?? const <PatchedFile>[]) {
+        wanted[p.name] = WantedFile(p.name, mod, ModFile(p.name, p.size, p.sha1), source: p.path);
+        final list = providers.putIfAbsent(p.name, () => []);
+        if (list.isEmpty || list.last.id != mod.id) list.add(mod);
+      }
     }
     final copies = <WantedFile>[
       for (final w in wanted.values)

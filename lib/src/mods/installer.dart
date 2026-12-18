@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import '../games.dart';
+import '../patcher/patch_runner.dart';
 import '../shizuku_bridge.dart';
 import 'mod_store.dart';
 import 'sync_plan.dart';
@@ -13,6 +14,9 @@ class ApplyResult {
   int removed = 0;
   int restored = 0;
   final problems = <String>[];
+
+  /// One entry for each installer mod that ran.
+  final patchRuns = <ModPatchRun>[];
 
   bool get ok => problems.isEmpty;
 }
@@ -40,7 +44,20 @@ class Installer {
     final result = ApplyResult();
     final folder = modFolderPath(game, package);
     final installed = await store.installed(game.id);
-    final plan = SyncPlan.build(store.mods, installed);
+    final patched = <String, List<PatchedFile>>{};
+    if (store.mods.any((m) => m.enabled && m.patcherDir != null)) {
+      final runner = PatchRunner(store, game.id);
+      if (!await runner.haveBase) {
+        result.problems.add('Installer mods need the game\'s base files. Open Base game files in the menu and copy them in first.');
+      } else {
+        result.patchRuns.addAll(await runner.run(store.mods, onProgress: (m) => onProgress(0, 1, m)));
+        for (final r in result.patchRuns) {
+          patched[r.mod.id] = r.files;
+          if (r.failed) result.problems.add('${r.mod.name}: its installer failed, so it was left out. See its details for the log.');
+        }
+      }
+    }
+    final plan = SyncPlan.build(store.mods, installed, patched: patched);
     final total = plan.deletes.length + plan.copies.length;
     var done = 0;
 
@@ -101,7 +118,7 @@ class Installer {
             backedUp = true;
           }
         }
-        await bridge.copyIn(path, store.filePath(w.mod, w.file));
+        await bridge.copyIn(path, w.source ?? store.filePath(w.mod, w.file));
         installed[w.name] = InstalledFile(
           modId: w.mod.id,
           sha1: w.file.sha1,

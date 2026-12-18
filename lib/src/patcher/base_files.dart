@@ -189,7 +189,7 @@ class BaseFiles {
       for (final e in entries) {
         final data = bif.resource(e.resIndex);
         if (data == null) continue;
-        await File('${work.path}/2da/${e.key.fileName}').writeAsBytes(data);
+        await File('${work.path}/2da/${e.key.fileName.toLowerCase()}').writeAsBytes(data);
         count++;
       }
       await File(tmp).delete();

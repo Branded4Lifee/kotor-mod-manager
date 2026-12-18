@@ -8,6 +8,7 @@ import 'base_files_page.dart';
 import 'conflicts_page.dart';
 import 'mods/game_tools.dart';
 import 'mods/installer.dart';
+import 'patcher/patch_runner.dart';
 import 'mods/layout.dart';
 import 'mods/mod.dart';
 import 'mods/mod_store.dart';
@@ -92,10 +93,11 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
     final store = _store;
     if (store == null) return;
     final installed = await store.installed(_game.id);
+    final patched = await PatchRunner(store, _game.id).lastOutputs(store.mods);
     if (!mounted) return;
     setState(() {
       _installed = installed;
-      _plan = SyncPlan.build(store.mods, installed);
+      _plan = SyncPlan.build(store.mods, installed, patched: patched);
     });
   }
 
@@ -140,7 +142,7 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
         _snack(switch (mod.layout.kind) {
           ModKind.loose when mod.roots.isEmpty => '${mod.name} has options. Open it to choose.',
           ModKind.loose => 'Added ${mod.name}. Tap Apply to install it.',
-          ModKind.patcher => '${mod.name} needs its installer, which isn\'t supported yet.',
+          ModKind.patcher => 'Added ${mod.name}. Its installer runs when you tap Apply.',
           ModKind.unsupported => '${mod.name} has no files the game loads from override.',
         });
       });
@@ -239,6 +241,7 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => ModDetailsPage(
         mod: mod,
+        runner: _store == null ? null : PatchRunner(_store!, _game.id),
         installed: _installed,
         plan: () => _plan,
         onChanged: () async {
@@ -610,9 +613,9 @@ class _ModTile extends StatelessWidget {
       ModKind.loose => [
           '${mod.installFiles.length} files',
           if (mod.enabled && lost > 0) '$lost replaced by mods below',
-          if (layout.hasPatcher) 'also has an installer',
+          if (layout.hasPatcher) 'plus an installer',
         ].join(' · '),
-      ModKind.patcher => 'Installer mod: not supported yet',
+      ModKind.patcher => 'Installer mod: runs on Apply',
       ModKind.unsupported => 'Nothing to install',
     };
   }

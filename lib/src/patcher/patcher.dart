@@ -1,0 +1,622 @@
+import 'dart:typed_data';
+
+import 'formats/binary.dart';
+import 'formats/erf.dart';
+import 'formats/gff.dart';
+import 'formats/res_type.dart';
+import 'formats/ssf.dart';
+import 'formats/tlk.dart';
+import 'formats/twoda.dart';
+import 'ini.dart';
+
+/// What the patcher reads. File names are lower case.
+abstract class PatchIO {
+  /// The current copy of a file in override: from an earlier mod in the
+  /// load order, or null.
+  Future<Uint8List?> inOverride(String name);
+
+  /// The game's untouched copy (only 2DAs are kept), or null.
+  Future<Uint8List?> base(String name);
+
+  /// A file from the mod's data folder (tslpatchdata or an option folder).
+  Future<Uint8List?> modFile(String name);
+
+  /// The current dialog.tlk: an earlier mod's output, else the base copy.
+  Future<Tlk?> dialogTlk();
+}
+
+/// One line of the install log.
+class PatchLog {
+  const PatchLog(this.level, this.text);
+  final PatchLevel level;
+  final String text;
+  @override
+  String toString() => '${level.name}: $text';
+}
+
+enum PatchLevel { info, warning, error }
+
+class PatchError implements Exception {
+  PatchError(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// Everything one changes.ini run produced.
+class PatchResult {
+  /// New or changed files for override, by lower-case name.
+  final override = <String, Uint8List>{};
+
+  /// New or changed module archives (`modules/<name>`), by lower-case name.
+  final modules = <String, Uint8List>{};
+
+  /// The changed dialog.tlk, when the mod added lines.
+  Tlk? tlk;
+
+  final log = <PatchLog>[];
+
+  /// Scripts the mod wanted compiled that the app couldn't compile yet.
+  final uncompiled = <String>[];
+
+  bool get failed => log.any((l) => l.level == PatchLevel.error);
+}
+
+/// Runs a TSLPatcher-style changes.ini. Written from the format's public
+/// description; it doesn't use any other patcher's code.
+class Patcher {
+  Patcher(this.ini, this.io);
+
+  final IniFile ini;
+  final PatchIO io;
+  final result = PatchResult();
+
+  /// 2DAMEMORY tokens and StrRef tokens, by number.
+  final memory = <int, String>{};
+  final strRefs = <int, int>{};
+
+  final _tables = <String, TwoDA>{};
+  final _gffs = <String, Gff>{};
+  final _archives = <String, Erf>{};
+  Tlk? _tlk;
+
+  void info(String t) => result.log.add(PatchLog(PatchLevel.info, t));
+  void warn(String t) => result.log.add(PatchLog(PatchLevel.warning, t));
+  void error(String t) => result.log.add(PatchLog(PatchLevel.error, t));
+
+  /// Runs every section in the order the game files depend on each other.
+  Future<PatchResult> run() async {
+    final steps = <(String, Future<void> Function())>[
+      ('TLKList', _tlkList),
+      ('InstallList', _installList),
+      ('2DAList', _twoDaList),
+      ('GFFList', _gffList),
+      ('CompileList', _compileList),
+      ('HACKList', _hackList),
+      ('SSFList', _ssfList),
+    ];
+    for (final (name, step) in steps) {
+      if (ini[name] == null) continue;
+      try {
+        await step();
+      } on PatchError catch (e) {
+        error('$name: $e');
+        return result;
+      } on FormatException2 catch (e) {
+        error('$name: $e');
+        return result;
+      }
+    }
+    _tables.forEach((name, t) => result.override[name] = t.toBinary());
+    _gffs.forEach((name, g) => result.override[name] = g.write());
+    _archives.forEach((name, a) => result.modules[name] = a.write());
+    result.tlk = _tlk;
+    return result;
+  }
+
+  // ---- tokens ----
+
+  static final _memRe = RegExp(r'^2damemory(\d+)$', caseSensitive: false);
+  static final _strRe = RegExp(r'^strref(\d+)$', caseSensitive: false);
+
+  /// Turns a value from the ini into the text to store: tokens are
+  /// replaced, `****` means an empty cell.
+  String value(String raw) {
+    final m = _memRe.firstMatch(raw);
+    if (m != null) {
+      final v = memory[int.parse(m.group(1)!)];
+      if (v == null) throw PatchError('$raw is used before it is set');
+      return v;
+    }
+    final s = _strRe.firstMatch(raw);
+    if (s != null) {
+      final v = strRefs[int.parse(s.group(1)!)];
+      if (v == null) throw PatchError('$raw is used before it is set');
+      return '$v';
+    }
+    return raw == '****' ? '' : raw;
+  }
+
+  int? _memSlot(String key) {
+    final m = _memRe.firstMatch(key);
+    return m == null ? null : int.parse(m.group(1)!);
+  }
+
+  IniSection _section(String name) => ini[name] ?? (throw PatchError('Section [$name] is missing'));
+
+  // ---- TLKList ----
+
+  Future<Tlk> _dialog() async =>
+      _tlk ??= (await io.dialogTlk())?.let((t) => Tlk(language: t.language, entries: [for (final e in t.entries) e.copy()])) ??
+          (throw PatchError('The base dialog.tlk is needed. Copy the base game files first.'));
+
+  Future<void> _tlkList() async {
+    final list = ini['TLKList']!;
+    final appendBytes = await io.modFile('append.tlk');
+    final append = appendBytes == null ? null : Tlk.read(appendBytes);
+    for (final e in list.entries) {
+      final slot = _strRe.firstMatch(e.key);
+      if (slot == null) {
+        warn('TLKList: "${e.key}" isn\'t supported and was skipped');
+        continue;
+      }
+      if (append == null) throw PatchError('append.tlk is missing');
+      final index = int.tryParse(e.value);
+      if (index == null || index < 0 || index >= append.entries.length) {
+        throw PatchError('${e.key} points at line ${e.value}, which append.tlk doesn\'t have');
+      }
+      final tlk = await _dialog();
+      strRefs[int.parse(slot.group(1)!)] = tlk.append(append.entries[index].copy());
+    }
+    info('Added ${strRefs.length} lines to dialog.tlk');
+  }
+
+  // ---- InstallList ----
+
+  Future<void> _installList() async {
+    for (final folder in ini['InstallList']!.entries) {
+      final dest = folder.value.replaceAll('\\', '/').toLowerCase().replaceAll(RegExp(r'^/+|/+$'), '');
+      final section = _section(folder.key);
+      for (final e in section.entries) {
+        final key = e.key.toLowerCase();
+        final replace = key.startsWith('replace');
+        if (!replace && !key.startsWith('file')) continue;
+        final name = e.value.toLowerCase();
+        final data = await io.modFile(name);
+        if (data == null) throw PatchError('$name is listed in InstallList but isn\'t in the mod');
+        await _install(dest, name, data, replace: replace);
+      }
+    }
+  }
+
+  Future<void> _install(String dest, String name, Uint8List data, {required bool replace}) async {
+    if (dest == 'override' || dest.isEmpty) {
+      final exists = result.override.containsKey(name) || await io.inOverride(name) != null;
+      if (exists && !replace) {
+        warn('$name is already in override; kept the existing file');
+        return;
+      }
+      result.override[name] = data;
+      _tables.remove(name);
+      _gffs.remove(name);
+      info('Installed $name');
+    } else if (dest.startsWith('modules/') && (dest.endsWith('.mod') || dest.endsWith('.erf'))) {
+      final archive = await _archive(dest.substring('modules/'.length));
+      final key = ResKey.fromFileName(name) ?? (throw PatchError('$name has an unknown file type'));
+      if (archive.find(key) != null && !replace) {
+        warn('$name is already in $dest; kept the existing file');
+        return;
+      }
+      archive.put(key, data);
+      info('Put $name into $dest');
+    } else if (dest == 'modules') {
+      result.modules[name] = data;
+      info('Installed module $name');
+    } else {
+      warn('$name goes to "$dest", which the app can\'t install to yet; skipped');
+    }
+  }
+
+  Future<Erf> _archive(String name) async {
+    final have = _archives[name];
+    if (have != null) return have;
+    final bytes = result.modules[name] ?? await io.modFile(name);
+    if (bytes == null) throw PatchError('$name is needed but isn\'t in the mod');
+    return _archives[name] = Erf.read(bytes);
+  }
+
+  // ---- 2DAList ----
+
+  Future<TwoDA> _table(String name) async {
+    final have = _tables[name];
+    if (have != null) return have;
+    final bytes = result.override[name] ?? await io.inOverride(name) ?? await io.base(name) ?? await io.modFile(name);
+    if (bytes == null) throw PatchError('$name isn\'t in the game or the mod');
+    return _tables[name] = TwoDA.read(bytes);
+  }
+
+  Future<void> _twoDaList() async {
+    for (final t in ini['2DAList']!.entries) {
+      final name = t.value.toLowerCase();
+      final table = await _table(name);
+      final section = _section(t.value);
+      for (final m in section.entries) {
+        final kind = m.key.toLowerCase();
+        final mod = _section(m.value);
+        if (kind.startsWith('changerow')) {
+          _changeRow(table, mod);
+        } else if (kind.startsWith('addrow')) {
+          _addRow(table, mod, null);
+        } else if (kind.startsWith('copyrow')) {
+          _addRow(table, mod, _findRow(table, mod, name));
+        } else if (kind.startsWith('addcolumn')) {
+          _addColumn(table, mod, name);
+        } else {
+          warn('$name: "${m.key}" isn\'t supported and was skipped');
+        }
+      }
+      info('Patched $name');
+    }
+  }
+
+  static const _rowKeys = {'rowindex', 'rowlabel', 'labelindex', 'exclusivecolumn', 'newrowlabel'};
+
+  int _findRow(TwoDA t, IniSection s, String table) {
+    int row = -1;
+    if (s['RowIndex'] case final v?) {
+      row = int.tryParse(value(v)) ?? -1;
+    } else if (s['RowLabel'] case final v?) {
+      row = t.rowIndexByLabel(value(v));
+    } else if (s['LabelIndex'] case final v?) {
+      row = t.findRow('label', value(v));
+    }
+    if (row < 0 || row >= t.rowCount) throw PatchError('${s.name}: row not found in $table');
+    return row;
+  }
+
+  /// `high()` is one more than the largest number in that column (or in
+  /// the row labels).
+  String _cellValue(TwoDA t, String column, String raw) {
+    if (raw.toLowerCase() == 'high()') {
+      final values = column.isEmpty ? t.rowLabels : [for (var r = 0; r < t.rowCount; r++) t.get(r, column)];
+      var top = -1;
+      for (final v in values) {
+        final n = int.tryParse(v);
+        if (n != null && n > top) top = n;
+      }
+      return '${top + 1}';
+    }
+    return value(raw);
+  }
+
+  void _setCells(TwoDA t, int row, IniSection s) {
+    for (final e in s.entries) {
+      final k = e.key.toLowerCase();
+      if (_rowKeys.contains(k) || _memSlot(e.key) != null) continue;
+      if (t.columnIndex(e.key) < 0) throw PatchError('${s.name}: no column "${e.key}"');
+      t.set(row, e.key, _cellValue(t, e.key, e.value));
+    }
+  }
+
+  void _remember(TwoDA t, int row, IniSection s) {
+    for (final e in s.entries) {
+      final slot = _memSlot(e.key);
+      if (slot == null) continue;
+      final what = e.value.toLowerCase();
+      memory[slot] = what == 'rowindex'
+          ? '$row'
+          : what == 'rowlabel'
+              ? t.rowLabels[row]
+              : t.get(row, e.value);
+    }
+  }
+
+  void _changeRow(TwoDA t, IniSection s) {
+    final row = _findRow(t, s, 'table');
+    _setCells(t, row, s);
+    _remember(t, row, s);
+  }
+
+  void _addRow(TwoDA t, IniSection s, int? copyFrom) {
+    final exclusive = s['ExclusiveColumn'];
+    var row = -1;
+    if (exclusive != null) {
+      final want = s[exclusive];
+      if (want == null) throw PatchError('${s.name}: ExclusiveColumn "$exclusive" has no value');
+      row = t.findRow(exclusive, _cellValue(t, exclusive, want));
+    }
+    if (row < 0) {
+      final labelRaw = s[copyFrom == null ? 'RowLabel' : 'NewRowLabel'];
+      final label = labelRaw == null ? '${t.rowCount}' : _cellValue(t, '', labelRaw);
+      row = t.addRow(label);
+      if (copyFrom != null) {
+        for (var c = 0; c < t.columns.length; c++) {
+          t.cells[row][c] = t.cells[copyFrom][c];
+        }
+      }
+    }
+    _setCells(t, row, s);
+    _remember(t, row, s);
+  }
+
+  void _addColumn(TwoDA t, IniSection s, String table) {
+    final label = s['ColumnLabel'] ?? (throw PatchError('${s.name}: ColumnLabel is missing'));
+    if (t.columnIndex(label) < 0) t.addColumn(label, value(s['DefaultValue'] ?? '****'));
+    int rowOf(String key) {
+      final rest = key.substring(1);
+      final row = key[0].toUpperCase() == 'I' ? int.tryParse(rest) ?? -1 : t.rowIndexByLabel(rest);
+      if (row < 0 || row >= t.rowCount) throw PatchError('${s.name}: row "$rest" not found in $table');
+      return row;
+    }
+
+    for (final e in s.entries) {
+      final k = e.key;
+      final slot = _memSlot(k);
+      if (slot != null) {
+        memory[slot] = t.get(rowOf(e.value), label);
+      } else if (RegExp(r'^[IiLl].+').hasMatch(k) && !{'columnlabel', 'defaultvalue'}.contains(k.toLowerCase())) {
+        t.set(rowOf(k), label, value(e.value));
+      }
+    }
+  }
+
+  // ---- GFFList ----
+
+  static const _typeNames = {
+    'byte': GffType.byte,
+    'char': GffType.char,
+    'word': GffType.word,
+    'short': GffType.short,
+    'dword': GffType.dword,
+    'int': GffType.int32,
+    'dword64': GffType.dword64,
+    'int64': GffType.int64,
+    'float': GffType.float,
+    'double': GffType.double_,
+    'exostring': GffType.string,
+    'resref': GffType.resref,
+    'exolocstring': GffType.locString,
+    'position': GffType.vector,
+    'orientation': GffType.orientation,
+    'struct': GffType.struct,
+    'list': GffType.list,
+  };
+
+  Future<void> _gffList() async {
+    for (final f in ini['GFFList']!.entries) {
+      final key = f.key.toLowerCase();
+      if (!key.startsWith('file') && !key.startsWith('replace')) continue;
+      final section = _section(f.value);
+      final name = (section['!SaveAs'] ?? section['!Filename'] ?? f.value).toLowerCase();
+      final dest = (section['!Destination'] ?? 'override').replaceAll('\\', '/').toLowerCase();
+      final source = (section['!SourceFile'] ?? f.value).toLowerCase();
+      Gff gff;
+      Erf? archive;
+      if (dest == 'override') {
+        gff = _gffs[name] ??= Gff.read(result.override[name] ??
+            await io.inOverride(name) ??
+            await io.modFile(source) ??
+            (throw PatchError('$name isn\'t in override or the mod')));
+      } else if (dest.startsWith('modules/')) {
+        archive = await _archive(dest.substring('modules/'.length));
+        final rk = ResKey.fromFileName(name) ?? (throw PatchError('$name has an unknown file type'));
+        final bytes = archive.find(rk)?.data ?? await io.modFile(source) ?? (throw PatchError('$name isn\'t in $dest or the mod'));
+        gff = Gff.read(bytes);
+      } else {
+        warn('$name goes to "$dest", which the app can\'t install to yet; skipped');
+        continue;
+      }
+      for (final e in section.entries) {
+        final k = e.key;
+        if (k.startsWith('!')) continue;
+        if (k.toLowerCase().startsWith('addfield')) {
+          _addField(gff.root, _section(e.value), '');
+        } else if (_memSlot(k) != null) {
+          warn('$name: storing "$k" from a GFF isn\'t supported yet');
+        } else {
+          _modifyField(gff.root, k, e.value, name);
+        }
+      }
+      if (archive != null) {
+        archive.put(ResKey.fromFileName(name)!, gff.write());
+      }
+      info('Patched $name');
+    }
+  }
+
+  static final _locRe = RegExp(r'^(.*)\((strref|lang(\d+))\)$', caseSensitive: false);
+
+  void _modifyField(GffStruct root, String path, String raw, String file) {
+    final loc = _locRe.firstMatch(path);
+    final fieldPath = loc == null ? path : loc.group(1)!;
+    final field = root.resolve(fieldPath) ?? (throw PatchError('$file: field "$fieldPath" not found'));
+    final v = value(raw);
+    if (loc != null) {
+      if (field.type != GffType.locString) throw PatchError('$file: "$fieldPath" isn\'t localized text');
+      final ls = field.value as LocString;
+      if (loc.group(2)!.toLowerCase() == 'strref') {
+        ls.strRef = int.tryParse(v) ?? -1;
+      } else {
+        ls.strings[int.parse(loc.group(3)!)] = v;
+      }
+      return;
+    }
+    field.value = _convert(field.type, v, file, fieldPath, current: field.value);
+  }
+
+  Object _convert(GffType type, String v, String file, String label, {Object? current}) {
+    int whole() => int.tryParse(v) ?? (throw PatchError('$file: "$label" wants a whole number, got "$v"'));
+    double real() => double.tryParse(v) ?? (throw PatchError('$file: "$label" wants a number, got "$v"'));
+    List<double> nums(int n) {
+      final parts = v.split('|').map((p) => double.tryParse(p.trim())).toList();
+      if (parts.length != n || parts.contains(null)) throw PatchError('$file: "$label" wants $n numbers split by |');
+      return parts.cast<double>();
+    }
+
+    return switch (type) {
+      GffType.byte || GffType.char || GffType.word || GffType.short || GffType.dword || GffType.int32 => whole(),
+      GffType.dword64 || GffType.int64 || GffType.strRef => whole(),
+      GffType.float || GffType.double_ => real(),
+      GffType.string || GffType.resref => v,
+      GffType.vector => nums(3),
+      GffType.orientation => nums(4),
+      GffType.locString => (current as LocString?)?.let((c) => c..strRef = whole()) ?? LocString(strRef: whole()),
+      _ => throw PatchError('$file: "$label" can\'t be set from text'),
+    };
+  }
+
+  void _addField(GffStruct root, IniSection s, String basePath) {
+    final typeName = (s['FieldType'] ?? '').toLowerCase();
+    final type = _typeNames[typeName] ?? (throw PatchError('${s.name}: unknown FieldType "${s['FieldType']}"'));
+    var path = (s['Path'] ?? '').replaceAll('/', '\\');
+    if (basePath.isNotEmpty) path = path.isEmpty ? basePath : '$basePath\\$path';
+    final label = s['Label'] ?? '';
+
+    // Find where the new field goes: a struct, or a list for new structs.
+    Object parent = root;
+    if (path.isNotEmpty) {
+      final f = root.resolve(path);
+      if (f != null && (f.type == GffType.struct || f.type == GffType.list)) {
+        parent = f.value;
+      } else {
+        final asStruct = _structAt(root, path);
+        if (asStruct == null) throw PatchError('${s.name}: path "$path" not found');
+        parent = asStruct;
+      }
+    }
+
+    String childPath;
+    if (parent is List<GffStruct>) {
+      if (type != GffType.struct) throw PatchError('${s.name}: only structs can go into a list');
+      final rawId = s['TypeId'] ?? '0';
+      final st = GffStruct(rawId.toLowerCase() == 'listindex' ? parent.length : int.tryParse(value(rawId)) ?? 0);
+      parent.add(st);
+      final index = parent.length - 1;
+      for (final e in s.entries) {
+        final slot = _memSlot(e.key);
+        if (slot != null && e.value.toLowerCase() == 'listindex') memory[slot] = '$index';
+      }
+      childPath = path.isEmpty ? '$index' : '$path\\$index';
+    } else {
+      final st = parent as GffStruct;
+      if (label.isEmpty) throw PatchError('${s.name}: Label is missing');
+      Object v;
+      if (type == GffType.struct) {
+        v = GffStruct(int.tryParse(value(s['TypeId'] ?? '0')) ?? 0);
+      } else if (type == GffType.list) {
+        v = <GffStruct>[];
+      } else if (type == GffType.locString) {
+        final ls = LocString(strRef: int.tryParse(value(s['StrRef'] ?? '-1')) ?? -1);
+        for (final e in s.entries) {
+          final m = RegExp(r'^lang(\d+)$', caseSensitive: false).firstMatch(e.key);
+          if (m != null) ls.strings[int.parse(m.group(1)!)] = value(e.value);
+        }
+        v = ls;
+      } else {
+        v = _convert(type, value(s['Value'] ?? ''), s.name, label);
+      }
+      final existing = st.field(label);
+      if (existing != null && existing.type == type && (type == GffType.struct || type == GffType.list)) {
+        // Keep what's there and add the children below to it.
+      } else {
+        st.set(label, type, v);
+      }
+      childPath = path.isEmpty ? label : '$path\\$label';
+    }
+
+    for (final e in s.entries) {
+      if (e.key.toLowerCase().startsWith('addfield')) _addField(root, _section(e.value), childPath);
+    }
+  }
+
+  /// A path that ends at a list entry, like `List\2`, points at a struct.
+  GffStruct? _structAt(GffStruct root, String path) {
+    final parts = path.split('\\');
+    final last = int.tryParse(parts.last);
+    if (last == null || parts.length < 2) return null;
+    final list = root.resolve(parts.sublist(0, parts.length - 1).join('\\'));
+    if (list == null || list.type != GffType.list) return null;
+    final items = list.value as List<GffStruct>;
+    return last >= 0 && last < items.length ? items[last] : null;
+  }
+
+  // ---- CompileList ----
+
+  Future<void> _compileList() async {
+    for (final e in ini['CompileList']!.entries) {
+      final k = e.key.toLowerCase();
+      if (!k.startsWith('file') && !k.startsWith('replace')) continue;
+      final nss = e.value.toLowerCase();
+      final ncs = '${nss.replaceAll(RegExp(r'\.nss$'), '')}.ncs';
+      final ready = await io.modFile(ncs);
+      if (ready != null) {
+        result.override[ncs] = ready;
+        warn('$nss needs compiling; used the ready-made $ncs from the mod instead');
+      } else {
+        result.uncompiled.add(nss);
+        warn('$nss needs compiling, which the app can\'t do yet; skipped');
+      }
+    }
+  }
+
+  // ---- HACKList ----
+
+  Future<void> _hackList() async {
+    for (final f in ini['HACKList']!.entries) {
+      final k = f.key.toLowerCase();
+      if (!k.startsWith('file') && !k.startsWith('replace')) continue;
+      final name = f.value.toLowerCase();
+      final bytes = Uint8List.fromList(
+          result.override[name] ?? await io.inOverride(name) ?? await io.modFile(name) ?? (throw PatchError('$name isn\'t in override or the mod')));
+      for (final e in _section(f.value).entries) {
+        final offset = int.tryParse(e.key);
+        final v = int.tryParse(value(e.value));
+        if (offset == null || v == null) continue;
+        if (offset < 0 || offset + 2 > bytes.length) throw PatchError('$name: offset $offset is past the end');
+        // Compiled scripts store numbers high byte first.
+        bytes[offset] = (v >> 8) & 0xff;
+        bytes[offset + 1] = v & 0xff;
+      }
+      result.override[name] = bytes;
+      info('Patched $name');
+    }
+  }
+
+  // ---- SSFList ----
+
+  static const ssfSlots = [
+    'battlecry 1', 'battlecry 2', 'battlecry 3', 'battlecry 4', 'battlecry 5', 'battlecry 6', //
+    'selected 1', 'selected 2', 'selected 3', 'attack 1', 'attack 2', 'attack 3', //
+    'pain 1', 'pain 2', 'low health', 'death', 'critical hit', 'target immune', //
+    'place mine', 'disarm mine', 'stealth on', 'search', 'pick lock start', 'pick lock fail', //
+    'pick lock done', 'leave party', 'rejoin party', 'poisoned',
+  ];
+
+  Future<void> _ssfList() async {
+    for (final f in ini['SSFList']!.entries) {
+      final k = f.key.toLowerCase();
+      if (!k.startsWith('file') && !k.startsWith('replace')) continue;
+      final name = f.value.toLowerCase();
+      final ssf = Ssf.read(
+          result.override[name] ?? await io.inOverride(name) ?? await io.modFile(name) ?? (throw PatchError('$name isn\'t in override or the mod')));
+      for (final e in _section(f.value).entries) {
+        if (e.key.startsWith('!')) continue;
+        final slot = int.tryParse(e.key) ?? ssfSlots.indexOf(e.key.toLowerCase());
+        if (slot < 0) {
+          warn('$name: unknown sound slot "${e.key}"');
+          continue;
+        }
+        while (ssf.slots.length <= slot) {
+          ssf.slots.add(-1);
+        }
+        ssf.slots[slot] = int.tryParse(value(e.value)) ?? -1;
+      }
+      result.override[name] = ssf.write();
+      info('Patched $name');
+    }
+  }
+}
+
+extension _Let<T> on T {
+  R let<R>(R Function(T) f) => f(this);
+}

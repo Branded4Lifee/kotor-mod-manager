@@ -17,10 +17,12 @@ void main() {
     expect(m.installFiles.keys, unorderedEquals(['n_bastila.tga', 'x.2da']));
   });
 
-  test('installer-only mods are not installable', () {
-    final m = mod('p', [f('tslpatchdata/changes.ini'), f('tslpatchdata/appearance.2da'), f('install.exe')]);
+  test('installer-only mods install through their changes.ini', () {
+    final m = mod('p', [f('Mod/tslpatchdata/changes.ini'), f('Mod/tslpatchdata/appearance.2da'), f('install.exe')]);
     expect(m.layout.kind, ModKind.patcher);
-    expect(m.installable, isFalse);
+    expect(m.installable, isTrue);
+    expect(m.patcherDir, 'Mod/tslpatchdata');
+    expect(m.installFiles, isEmpty);
   });
 
   test('loose files next to an installer still count', () {

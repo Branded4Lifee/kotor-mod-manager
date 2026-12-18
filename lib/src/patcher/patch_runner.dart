@@ -1,0 +1,256 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
+import '../mods/mod.dart';
+import '../mods/mod_store.dart';
+import 'formats/tlk.dart';
+import 'ini.dart';
+import 'namespaces.dart';
+import 'patcher.dart';
+
+/// A file an installer made, ready to copy into override.
+class PatchedFile {
+  const PatchedFile(this.name, this.path, this.size, this.sha1);
+
+  /// Lower-case name in the game folder.
+  final String name;
+
+  /// Where the file is in app storage.
+  final String path;
+  final int size;
+  final String sha1;
+}
+
+/// What running one mod's installer gave.
+class ModPatchRun {
+  ModPatchRun(this.mod, this.option);
+
+  final Mod mod;
+  final PatchOption option;
+  final files = <PatchedFile>[];
+  final log = <PatchLog>[];
+
+  /// Module archives the mod changed. They are kept but not installed yet.
+  final modules = <String>[];
+  final uncompiled = <String>[];
+
+  bool get failed => log.any((l) => l.level == PatchLevel.error);
+
+  Map<String, dynamic> toJson() => {
+        'option': option.toJson(),
+        'failed': failed,
+        'files': [for (final f in files) f.name],
+        'modules': modules,
+        'uncompiled': uncompiled,
+        'log': [
+          for (final l in log) {'level': l.level.name, 'text': l.text},
+        ],
+      };
+}
+
+/// The installer log saved with a mod's output, for the details page.
+class SavedPatchLog {
+  SavedPatchLog(this.json);
+
+  final Map<String, dynamic> json;
+
+  bool get failed => json['failed'] == true;
+  String get optionName => (json['option'] as Map)['name'] as String;
+  List<String> get files => (json['files'] as List).cast<String>();
+  List<String> get modules => (json['modules'] as List).cast<String>();
+  List<String> get uncompiled => (json['uncompiled'] as List).cast<String>();
+  List<PatchLog> get log => [
+        for (final l in (json['log'] as List).cast<Map<String, dynamic>>())
+          PatchLog(PatchLevel.values.byName(l['level'] as String), l['text'] as String),
+      ];
+}
+
+/// Runs every enabled installer mod in load order, each time from the
+/// clean base files, so turning a mod off or moving it gives the same
+/// result as a fresh install.
+///
+/// Each installer sees what earlier mods put in override (their loose
+/// files and their installer output), then the base 2DAs.
+///
+/// Output goes to `<app files>/patched/<game>/<mod id>/`.
+class PatchRunner {
+  PatchRunner(this.store, this.gameId);
+
+  final ModStore store;
+  final String gameId;
+
+  String get outDir => '${store.root}/patched/$gameId';
+  String get _baseDir => '${store.root}/base/$gameId';
+
+  String modOutDir(String modId) => '$outDir/$modId';
+
+  /// The saved log from the last apply, or null.
+  Future<SavedPatchLog?> savedLog(Mod mod) async {
+    final f = File('${modOutDir(mod.id)}/log.json');
+    if (!await f.exists()) return null;
+    return SavedPatchLog(jsonDecode(await f.readAsString()) as Map<String, dynamic>);
+  }
+
+  /// The output of the last apply, by mod id, for mods that are still
+  /// enabled installers. Used to preview changes before the next apply.
+  Future<Map<String, List<PatchedFile>>> lastOutputs(List<Mod> mods) async {
+    final out = <String, List<PatchedFile>>{};
+    for (final mod in mods) {
+      if (!mod.enabled || mod.patcherDir == null) continue;
+      final log = await savedLog(mod);
+      if (log == null || log.failed) continue;
+      final dir = modOutDir(mod.id);
+      out[mod.id] = [
+        for (final name in log.files)
+          if (File('$dir/$name') case final f when f.existsSync())
+            PatchedFile(name, f.path, f.lengthSync(), sha1.convert(f.readAsBytesSync()).toString()),
+      ];
+    }
+    return out;
+  }
+
+  /// True when the game's base files have been copied in.
+  Future<bool> get haveBase => File('$_baseDir/manifest.json').exists();
+
+  /// The install options in [mod]'s namespaces.ini; empty when it has none.
+  Future<List<PatchOption>> options(Mod mod) async {
+    final bytes = await _modBytes(mod, 'namespaces.ini');
+    if (bytes == null) return const [];
+    return PatchOption.listFrom(IniFile.fromBytes(bytes));
+  }
+
+  /// The option that will be used for [mod].
+  Future<PatchOption> chosenOption(Mod mod) async {
+    final list = await options(mod);
+    if (list.isEmpty) return PatchOption.plain;
+    return list.firstWhere((o) => o.id == mod.patchOption, orElse: () => list.first);
+  }
+
+  Future<List<ModPatchRun>> run(List<Mod> mods, {void Function(String message)? onProgress}) async {
+    final out = Directory(outDir);
+    if (await out.exists()) await out.delete(recursive: true);
+    final current = <String, String>{};
+    String? tlkPath;
+    final runs = <ModPatchRun>[];
+    for (final mod in mods) {
+      if (!mod.enabled || !mod.installable) continue;
+      if (mod.hasLooseFiles) {
+        mod.installFiles.forEach((name, file) => current[name] = store.filePath(mod, file));
+      }
+      if (mod.patcherDir == null) continue;
+      onProgress?.call('Running the installer for ${mod.name}');
+      final option = await chosenOption(mod);
+      final run = ModPatchRun(mod, option);
+      runs.add(run);
+      final dir = modOutDir(mod.id);
+      await Directory(dir).create(recursive: true);
+      try {
+        final iniBytes = await _modBytes(mod, option.iniName, option.dataPath);
+        if (iniBytes == null) throw PatchError('${option.iniName} is missing from the mod');
+        final io = _RunIO(this, mod, option.dataPath, current, tlkPath);
+        final result = await Patcher(IniFile.fromBytes(iniBytes), io).run();
+        run.log.addAll(result.log);
+        run.uncompiled.addAll(result.uncompiled);
+        for (final e in result.override.entries) {
+          run.files.add(await _write(dir, e.key, e.value));
+          current[e.key] = '$dir/${e.key}';
+        }
+        if (result.tlk case final tlk?) {
+          run.files.add(await _write(dir, 'dialog.tlk', tlk.write()));
+          tlkPath = '$dir/dialog.tlk';
+          current['dialog.tlk'] = tlkPath;
+          run.log.add(const PatchLog(PatchLevel.warning,
+              'dialog.tlk goes into override. It isn\'t known yet whether the Android game reads it from there.'));
+        }
+        for (final e in result.modules.entries) {
+          final f = File('$dir/modules/${e.key}');
+          await f.parent.create(recursive: true);
+          await f.writeAsBytes(e.value);
+          run.modules.add(e.key);
+        }
+        if (run.modules.isNotEmpty) {
+          run.log.add(PatchLevel.warning.line('Changed modules aren\'t installed yet: ${run.modules.join(', ')}'));
+        }
+        if (run.uncompiled.isNotEmpty) {
+          run.log.add(PatchLevel.warning.line('Scripts that need compiling were skipped: ${run.uncompiled.join(', ')}'));
+        }
+      } on PatchError catch (e) {
+        run.log.add(PatchLevel.error.line(e.message));
+      } on FormatException catch (e) {
+        run.log.add(PatchLevel.error.line(e.message));
+      }
+      if (run.failed) {
+        // A failed install leaves nothing behind, so the game never gets
+        // half of a mod.
+        for (final f in run.files) {
+          if (current[f.name] == f.path) current.remove(f.name);
+        }
+        run.files.clear();
+      }
+      await File('$dir/log.json').writeAsString(jsonEncode(run.toJson()));
+    }
+    return runs;
+  }
+
+  Future<PatchedFile> _write(String dir, String name, Uint8List bytes) async {
+    final f = File('$dir/$name');
+    await f.writeAsBytes(bytes);
+    return PatchedFile(name, f.path, bytes.length, sha1.convert(bytes).toString());
+  }
+
+  /// Finds a file in the mod's installer folder, ignoring case. Looks in
+  /// the option's folder first, then the installer folder itself.
+  Future<Uint8List?> _modBytes(Mod mod, String name, [String dataPath = '']) async {
+    final root = mod.patcherDir;
+    if (root == null) return null;
+    final prefix = root.isEmpty ? '' : '$root/';
+    final wanted = [
+      if (dataPath.isNotEmpty) '$prefix$dataPath/$name'.toLowerCase(),
+      '$prefix$name'.toLowerCase(),
+    ];
+    for (final w in wanted) {
+      for (final f in mod.files) {
+        if (f.path.toLowerCase() == w) return File(store.filePath(mod, f)).readAsBytes();
+      }
+    }
+    return null;
+  }
+}
+
+extension on PatchLevel {
+  PatchLog line(String text) => PatchLog(this, text);
+}
+
+class _RunIO implements PatchIO {
+  _RunIO(this.runner, this.mod, this.dataPath, this.current, this.tlkPath);
+
+  final PatchRunner runner;
+  final Mod mod;
+  final String dataPath;
+  final Map<String, String> current;
+  final String? tlkPath;
+
+  @override
+  Future<Uint8List?> inOverride(String name) async {
+    final path = current[name.toLowerCase()];
+    return path == null ? null : File(path).readAsBytes();
+  }
+
+  @override
+  Future<Uint8List?> base(String name) async {
+    final f = File('${runner._baseDir}/2da/${name.toLowerCase()}');
+    return await f.exists() ? f.readAsBytes() : null;
+  }
+
+  @override
+  Future<Uint8List?> modFile(String name) => runner._modBytes(mod, name, dataPath);
+
+  @override
+  Future<Tlk?> dialogTlk() async {
+    final f = File(tlkPath ?? '${runner._baseDir}/dialog.tlk');
+    return await f.exists() ? Tlk.read(await f.readAsBytes()) : null;
+  }
+}

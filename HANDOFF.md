@@ -2,7 +2,7 @@
 
 Read this first when picking up the work. Keep it current: update it in the same push as the code it describes.
 
-## Status (2026-12-18)
+## Status (2026-12-18, stage 5 done)
 
 - **Stage 3, load order, conflicts and backups: written 2026-12-18, needs a run on the phone.** Drag to reorder, conflicts page and per-mod conflicts, profiles, save backups and restore, check installed files. 15 unit tests pass and `flutter analyze` is clean locally.
 - **Stage 2 confirmed on the phone (2026-12-18):** the test mod `test-mods/kmm-test-magenta-clothes.zip` (12 Basic Clothing TGAs, `p{f,m}bb{s,m,l}{01,02}`) loaded in KOTOR 1. So the game reads files that Shizuku's shell user writes into `override`, and TGA in override beats the packed textures on the mobile port.
@@ -110,12 +110,24 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 - GFF type 18 (StrRef) is stored as a 4-byte size plus the value. Check this against a real KOTOR file in stage 5.
 - `lib/src/patcher/base_files.dart` + `base_files_page.dart` (menu: Base game files): looks in `files/` (2 levels, skipping saves/override/dlc) and the OBB folder. An OBB that starts with `PK` is read as a zip through the service (`head`, `zipList`, `zipExtract`, SERVICE_VERSION 3). Copies dialog.tlk and every 2DA listed in chitin.key into `base/<game>/` in app storage, with a manifest. Where the Android port really keeps these is not confirmed yet; the page shows what it found.
 - CI now builds the APK only on a manual run (owner asked for no new builds until stage 6). Pushes run analyze and tests.
-- 28 tests pass.
+- 28 tests pass at the end of stage 4.
+
+## Stage 5: changes.ini installer (our own code)
+
+- `lib/src/patcher/ini.dart` (case-insensitive INI), `namespaces.dart` (install options from namespaces.ini), `patcher.dart` (the engine). Sections run in this order: TLKList, InstallList, 2DAList, GFFList, CompileList, HACKList, SSFList. Tokens: `2DAMEMORY<n>`, `StrRef<n>`; `****` is an empty cell; `high()` is max+1.
+- Inputs for a file: override (what earlier mods made) first, then the clean base copy (2DAs only), then the mod's own tslpatchdata.
+- `lib/src/patcher/patch_runner.dart`: on every Apply, runs each enabled installer mod in load order from the clean base files. Output and `log.json` go to `<app files>/patched/<game>/<mod id>/`. A failed installer leaves nothing behind and is reported in the apply result. `lastOutputs` lets the mods page preview the plan without running.
+- `Mod.patchOption` (saved, and kept in profiles) picks the namespaces option; `Mod.patcherDir` finds the tslpatchdata folder. Installer-only mods are now installable. `WantedFile.source` points the installer at patched output.
+- ModDetailsPage shows an option picker and the last install's warnings, errors and full log.
+- Not done yet: CompileList only uses a ready .ncs shipped with the mod (stage 6 adds the compiler). Changed modules are saved but not installed (stage 7). dialog.tlk goes into override with a warning, untested on Android. GFF type 18 and the HACKList format are still unverified against real files.
+- Files that the user put in override by hand are not read as inputs.
+- The Kotlin changes from stage 4 are not compiled yet: the next APK build (after stage 6) is their first check.
+- 40 tests pass.
 
 ## Next
 
 - Later: movies/modules folders if the port reads them, a real database (drift) if mods.json gets slow, export save backups out of app storage.
-- Stage 5: changes.ini patching on top of `lib/src/patcher/formats/`. Then stage 6 (NWScript compiler). Then run one manual APK build. See `docs/plan.md`. The owner chose to write the patcher from scratch: don't read or copy PyKotor, HoloPatcher or TSLPatcher code. Needs clean base 2DA/TLK from the user's own install.
+- Stage 6: our own NWScript (.nss to .ncs) compiler, hooked into CompileList. Then run one manual APK build. See `docs/plan.md`. The owner chose to write the patcher from scratch: don't read or copy PyKotor, HoloPatcher or TSLPatcher code. Needs clean base 2DA/TLK from the user's own install.
 
 ## Build notes
 
