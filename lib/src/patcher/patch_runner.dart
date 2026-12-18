@@ -249,6 +249,12 @@ class _RunIO implements PatchIO {
   Future<Uint8List?> modFile(String name) => runner._modBytes(mod, name, dataPath);
 
   @override
+  Future<Uint8List?> baseScript(String name) async {
+    final f = File('${runner._baseDir}/nss/${name.toLowerCase()}');
+    return await f.exists() ? f.readAsBytes() : null;
+  }
+
+  @override
   Future<Tlk?> dialogTlk() async {
     final f = File(tlkPath ?? '${runner._baseDir}/dialog.tlk');
     return await f.exists() ? Tlk.read(await f.readAsBytes()) : null;

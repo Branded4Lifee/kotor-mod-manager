@@ -37,9 +37,12 @@ class BaseScan {
 
 /// What's already copied into the app.
 class BaseInfo {
-  const BaseInfo({required this.twoDas, required this.tlkLines, required this.source, required this.time});
+  const BaseInfo({required this.twoDas, required this.tlkLines, required this.source, required this.time, this.scripts = 0});
 
   final int twoDas;
+
+  /// Script source files (.nss), such as nwscript.nss and include files.
+  final int scripts;
   final int tlkLines;
   final String source;
   final DateTime time;
@@ -69,6 +72,7 @@ class BaseFiles {
     return BaseInfo(
       twoDas: m['twoDas'] as int,
       tlkLines: m['tlkLines'] as int,
+      scripts: (m['scripts'] as int?) ?? 0,
       source: m['source'] as String,
       time: DateTime.parse(m['time'] as String),
     );
@@ -155,7 +159,8 @@ class BaseFiles {
     }
   }
 
-  /// Copies dialog.tlk and every base 2DA into app storage. [progress]
+  /// Copies dialog.tlk, every base 2DA and the script sources (nwscript.nss
+  /// and include files) into app storage. [progress]
   /// gets short status lines.
   Future<BaseInfo> copyIn(BaseScan scan, void Function(String) progress) async {
     final key = scan.key;
@@ -163,17 +168,20 @@ class BaseFiles {
     final work = Directory('$dir.tmp');
     if (await work.exists()) await work.delete(recursive: true);
     await Directory('${work.path}/2da').create(recursive: true);
+    await Directory('${work.path}/nss').create(recursive: true);
 
     progress('Reading chitin.key…');
     await _fetch(key, '${work.path}/chitin.key');
     final index = KeyFile.read(await File('${work.path}/chitin.key').readAsBytes());
-    final wanted = index.ofType(ResType.fromExtension('2da')!).toList();
+    final nssType = ResType.fromExtension('nss')!;
+    final wanted = [...index.ofType(ResType.fromExtension('2da')!), ...index.ofType(nssType)];
     final byBif = <int, List<KeyEntry>>{};
     for (final e in wanted) {
       byBif.putIfAbsent(e.bifIndex, () => []).add(e);
     }
 
     var count = 0;
+    var scripts = 0;
     for (final MapEntry(key: bifIndex, value: entries) in byBif.entries) {
       if (bifIndex >= index.bifs.length) continue;
       final bifName = index.bifs[bifIndex].split('/').last.toLowerCase();
@@ -189,8 +197,9 @@ class BaseFiles {
       for (final e in entries) {
         final data = bif.resource(e.resIndex);
         if (data == null) continue;
-        await File('${work.path}/2da/${e.key.fileName.toLowerCase()}').writeAsBytes(data);
-        count++;
+        final isScript = e.key.type == nssType;
+        await File('${work.path}/${isScript ? 'nss' : '2da'}/${e.key.fileName.toLowerCase()}').writeAsBytes(data);
+        isScript ? scripts++ : count++;
       }
       await File(tmp).delete();
     }
@@ -204,10 +213,11 @@ class BaseFiles {
       tlkLines = Tlk.read(Uint8List.fromList(await File('${work.path}/dialog.tlk').readAsBytes())).entries.length;
     }
 
-    final info = BaseInfo(twoDas: count, tlkLines: tlkLines, source: key.toString(), time: DateTime.now());
+    final info = BaseInfo(twoDas: count, tlkLines: tlkLines, source: key.toString(), time: DateTime.now(), scripts: scripts);
     await File('${work.path}/manifest.json').writeAsString(jsonEncode({
       'twoDas': info.twoDas,
       'tlkLines': info.tlkLines,
+      'scripts': info.scripts,
       'source': info.source,
       'time': info.time.toIso8601String(),
     }));

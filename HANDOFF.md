@@ -2,7 +2,7 @@
 
 Read this first when picking up the work. Keep it current: update it in the same push as the code it describes.
 
-## Status (2026-12-18, stage 5 done)
+## Status (2026-12-18, stage 6 done)
 
 - **Stage 3, load order, conflicts and backups: written 2026-12-18, needs a run on the phone.** Drag to reorder, conflicts page and per-mod conflicts, profiles, save backups and restore, check installed files. 15 unit tests pass and `flutter analyze` is clean locally.
 - **Stage 2 confirmed on the phone (2026-12-18):** the test mod `test-mods/kmm-test-magenta-clothes.zip` (12 Basic Clothing TGAs, `p{f,m}bb{s,m,l}{01,02}`) loaded in KOTOR 1. So the game reads files that Shizuku's shell user writes into `override`, and TGA in override beats the packed textures on the mobile port.
@@ -124,10 +124,23 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 - The Kotlin changes from stage 4 are not compiled yet: the next APK build (after stage 6) is their first check.
 - 40 tests pass.
 
+## Stage 6: NWScript compiler (our own code)
+
+- `lib/src/nwscript/`: `lexer.dart` (tokens, `#include`; other `#` lines skipped), `ast.dart`, `parser.dart` (full statement and expression grammar, structs, default arguments, `?:`), `compiler.dart` (types, constants, code), `ncs.dart` (opcodes, writer with jump labels, disassembler).
+- nwscript.nss gives the engine routine numbers (order of its prototypes) and constants (its variables). Only functions reachable from main/StartingConditional are compiled.
+- Calling convention: caller pushes the return slot, then arguments last to first (first argument on top); the callee removes its arguments and locals before RETN. Action arguments use STORE_STATE (type byte 0x10) + JMP over the saved code + RETN.
+- Globals: RSADD all globals, SAVEBP, then run their initialisers with CPDOWNBP, then JSR main, RESTOREBP, MOVSP. StartingConditional gets an int slot first and the result is copied down into it.
+- Patcher CompileList now compiles the mod's .nss (includes from the mod first, then the game's base copy). On a compile error it falls back to a ready .ncs in the mod, else skips and logs it.
+- Base copy now also takes every .nss from the BIFs (nwscript.nss and include files) into `base/<game>/nss/`. Users who copied base files before this need to copy them again.
+- `test/nwscript_vm.dart` is a small interpreter used only in tests. It shares the compiler's reading of the format, so it checks stack bookkeeping, not the game.
+- Unverified against the game (check by comparing with a game .ncs, or on device): SAVEBP order (we assume BP is set to the top of the globals, then the old BP is pushed; global offsets are `pos - globalsSize`), STORE_STATE's first number (we give the globals size), OBJECT_SELF = CONST object 0 and OBJECT_INVALID = 1, vector `==` is refused.
+- 53 tests pass.
+
 ## Next
 
-- Later: movies/modules folders if the port reads them, a real database (drift) if mods.json gets slow, export save backups out of app storage.
-- Stage 6: our own NWScript (.nss to .ncs) compiler, hooked into CompileList. Then run one manual APK build. See `docs/plan.md`. The owner chose to write the patcher from scratch: don't read or copy PyKotor, HoloPatcher or TSLPatcher code. Needs clean base 2DA/TLK from the user's own install.
+- One manual APK build (Actions, Check and build, Run workflow) to check stages 4 to 6 on the phone, including the Kotlin service changes that haven't been compiled yet.
+- Stage 7: install module archives (`modules/`) if the Android port reads them. Stage 8: real-mod testing and polish.
+- Later: movies folder if the port reads it, a real database (drift) if mods.json gets slow, export save backups out of app storage. See `docs/plan.md`. The owner chose to write the patcher from scratch: don't read or copy PyKotor, HoloPatcher or TSLPatcher code. Needs clean base 2DA/TLK from the user's own install.
 
 ## Build notes
 

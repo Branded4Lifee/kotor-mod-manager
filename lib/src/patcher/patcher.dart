@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../nwscript/compiler.dart';
+
 import 'formats/binary.dart';
 import 'formats/erf.dart';
 import 'formats/gff.dart';
@@ -23,6 +25,9 @@ abstract class PatchIO {
 
   /// The current dialog.tlk: an earlier mod's output, else the base copy.
   Future<Tlk?> dialogTlk();
+
+  /// A script source file from the game (nwscript.nss or an include), or null.
+  Future<Uint8List?> baseScript(String name);
 }
 
 /// One line of the install log.
@@ -548,15 +553,55 @@ class Patcher {
       if (!k.startsWith('file') && !k.startsWith('replace')) continue;
       final nss = e.value.toLowerCase();
       final ncs = '${nss.replaceAll(RegExp(r'\.nss$'), '')}.ncs';
+      final source = await io.modFile(nss);
+      String? problem;
+      if (source == null) {
+        problem = '$nss is missing from the mod';
+      } else {
+        try {
+          result.override[ncs] = await compileScript(source, nss);
+          info('Compiled $nss');
+          continue;
+        } on CompileError catch (err) {
+          problem = 'Couldn\'t compile $nss: $err';
+        }
+      }
       final ready = await io.modFile(ncs);
       if (ready != null) {
         result.override[ncs] = ready;
-        warn('$nss needs compiling; used the ready-made $ncs from the mod instead');
+        warn('$problem. Used the ready-made $ncs from the mod instead.');
       } else {
         result.uncompiled.add(nss);
-        warn('$nss needs compiling, which the app can\'t do yet; skipped');
+        warn('$problem. Skipped it.');
       }
     }
+  }
+
+  /// Compiles one script with our own compiler. nwscript.nss and include
+  /// files come from the mod first, then from the game's base copy.
+  Future<Uint8List> compileScript(Uint8List source, String name) async {
+    Future<String?> fetch(String file) async {
+      final bytes = await io.modFile(file) ?? await io.baseScript(file);
+      return bytes == null ? null : decodeText(bytes);
+    }
+
+    final nwscript = await fetch('nwscript.nss');
+    if (nwscript == null) throw CompileError('nwscript.nss isn\'t in the mod or the base game files');
+    final sources = <String, String>{};
+    final text = decodeText(source);
+    final queue = [text];
+    final includeRe = RegExp(r'^\s*#include\s*[<"]([^">]+)[">]', multiLine: true);
+    while (queue.isNotEmpty) {
+      for (final m in includeRe.allMatches(queue.removeLast())) {
+        final key = m.group(1)!.toLowerCase().replaceAll(RegExp(r'\.nss$'), '');
+        if (key == 'nwscript' || sources.containsKey(key)) continue;
+        final inc = await fetch('$key.nss');
+        if (inc == null) continue;
+        sources[key] = inc;
+        queue.add(inc);
+      }
+    }
+    return NwCompiler(nwscript: nwscript, include: (n) => sources[n]).compile(text, name);
   }
 
   // ---- HACKList ----

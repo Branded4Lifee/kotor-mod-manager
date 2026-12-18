@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kotor_mod_manager/src/nwscript/ncs.dart';
 import 'package:kotor_mod_manager/src/patcher/formats/binary.dart';
 import 'package:kotor_mod_manager/src/patcher/formats/erf.dart';
 import 'package:kotor_mod_manager/src/patcher/formats/gff.dart';
@@ -16,8 +17,11 @@ class MemIO implements PatchIO {
   final overrideFiles = <String, Uint8List>{};
   final baseFiles = <String, Uint8List>{};
   final mod = <String, Uint8List>{};
+  final scripts = <String, Uint8List>{};
   Tlk? tlk;
 
+  @override
+  Future<Uint8List?> baseScript(String name) async => scripts[name];
   @override
   Future<Uint8List?> inOverride(String name) async => overrideFiles[name];
   @override
@@ -244,5 +248,21 @@ Poisoned=7
 
   test('text is kept as single bytes', () {
     expect(decodeText(encodeText('Café')), 'Café');
+  });
+
+  test('CompileList compiles scripts with includes from the mod and the game', () async {
+    final io = MemIO()
+      ..scripts['nwscript.nss'] = encodeText('int TRUE = 1;\nvoid PrintInteger(int n);\n')
+      ..scripts['k_inc_base.nss'] = encodeText('int Base() { return TRUE; }')
+      ..mod['k_my_script.nss'] = encodeText('#include "k_inc_base"\n#include "my_inc"\nvoid main() { PrintInteger(Base() + Mine()); }')
+      ..mod['my_inc.nss'] = encodeText('int Mine() { return 2; }')
+      ..mod['broken.nss'] = encodeText('void main() { Nope(); }')
+      ..mod['broken.ncs'] = Uint8List.fromList([1, 2, 3]);
+    final r = await run('[CompileList]\nFile0=k_my_script.nss\nFile1=broken.nss\nFile2=gone.nss\n', io);
+    expect(r.failed, isFalse);
+    expect(disassemble(r.override['k_my_script.ncs']!).map((i) => Op.names[i.op]), contains('ACTION'));
+    expect(r.override['broken.ncs'], [1, 2, 3]);
+    expect(r.uncompiled, ['gone.nss']);
+    expect(r.log.map((l) => l.text).join('\n'), contains('Unknown function Nope'));
   });
 }

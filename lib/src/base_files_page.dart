@@ -100,7 +100,7 @@ class _BaseFilesPageState extends State<BaseFilesPage> {
           const SizedBox(height: 12),
           Card(
             child: ListTile(
-              title: Text(info == null ? 'Nothing copied yet' : '${info.twoDas} tables, ${info.tlkLines} text lines'),
+              title: Text(info == null ? 'Nothing copied yet' : '${info.twoDas} tables, ${info.tlkLines} text lines, ${info.scripts} scripts'),
               subtitle: info == null ? null : Text('From ${info.source}\n${info.time.toLocal()}'),
             ),
           ),
