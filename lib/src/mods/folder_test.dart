@@ -96,35 +96,59 @@ class FolderTest {
       sizes[rel] = bytes.length;
     }
 
-    // Music. The steady tone goes where the game keeps music, spelled as
-    // the OBB spells it; a beeping tone goes in override, which the game
-    // reads for other sounds. Which one plays shows the way in.
+    // Music. The game's code builds music paths as HD0:STREAMMUSIC\<name>,
+    // in capitals, and Android folder names are case-sensitive. The steady
+    // tone goes in STREAMMUSIC with the name as the OBB spells it; beeps go
+    // under the name in capitals. Which one plays shows the spelling.
     final steady = toneWav();
     final beeps = toneWav(beeps: true);
-    final tracks = <String, String>{};
+    final tracks = <String>{};
     for (final entries in zips.values) {
       for (final e in entries) {
         final parts = e.name.split('/');
         if (parts.length == 2 && parts[0].toLowerCase() == 'streammusic' && parts[1].toLowerCase().endsWith('.wav')) {
-          tracks[parts[1].toLowerCase()] = e.name;
+          tracks.add(parts[1]);
         }
       }
     }
-    final names = tracks.keys.toList()..sort();
+    final names = tracks.toList()..sort();
     for (final t in names) {
       progress('Writing test tones for $t');
-      await put('streammusic/$t', steady);
-      final exact = tracks[t]!;
-      if (exact != 'streammusic/$t') await put(exact, steady);
-      await put('${game.modFolder}/$t', beeps);
+      await put('STREAMMUSIC/$t', steady);
+      if (t.toUpperCase() != t) await put('STREAMMUSIC/${t.toUpperCase()}', beeps);
     }
     result.musicFiles = tracks.length;
     if (names.isNotEmpty) {
-      final exactFolder = tracks.values.first.split('/').first;
-      result.musicPlaces.add('steady tone: files/streammusic${exactFolder != 'streammusic' ? ' and files/$exactFolder' : ''}');
-      result.musicPlaces.add('beeping tone: files/${game.modFolder}');
+      result.musicPlaces.add('steady tone: files/STREAMMUSIC/${names.first}');
+      result.musicPlaces.add('beeping tone: files/STREAMMUSIC/${names.first.toUpperCase()}');
     } else {
       result.notes.add('No music tracks were found in the OBB, so the music test was skipped.');
+    }
+
+    // Movies. The legal notice is copied over the Aspyr logo in the
+    // lowercase movies folder and over the BioWare logo in MOVIES.
+    String? legalZip;
+    String? legalEntry;
+    zips.forEach((path, entries) {
+      for (final e in entries) {
+        if (e.name.toLowerCase() == 'movies/legal.bik') {
+          legalZip = path;
+          legalEntry = e.name;
+        }
+      }
+    });
+    if (legalZip != null) {
+      progress('Copying legal.bik from the OBB');
+      final local = File('${store.root}/folder_test/legal.bik');
+      await bridge.zipExtract(legalZip!, legalEntry!, local.path);
+      final bytes = await local.readAsBytes();
+      await local.delete();
+      await put('movies/aspyr.bik', bytes);
+      await put('MOVIES/biologo.bik', bytes);
+      result.notes.add('Movie test: the legal notice replaces the Aspyr logo if the movies folder works, and the '
+          'BioWare logo if the MOVIES folder works.');
+    } else {
+      result.notes.add('legal.bik wasn\'t found in the OBB, so the movie test was skipped.');
     }
 
     // Modules.
@@ -293,7 +317,7 @@ class FolderTest {
       if (top.isNotEmpty) out.writeln('Top level: ${top.map((e) => e.name).join(', ')}');
     }
     out.writeln('\nGame files folder: ${(await bridge.list(_files)).map((e) => e.isDir ? '${e.name}/' : e.name).join(', ')}');
-    for (final d in ['streammusic', 'modules', game.modFolder, 'logs']) {
+    for (final d in ['STREAMMUSIC', 'streammusic', 'modules', 'movies', 'MOVIES', game.modFolder, 'logs']) {
       try {
         final list = await bridge.list('$_files/$d');
         out.writeln('files/$d: ${list.length} files, e.g. ${list.take(3).map((e) => e.name).join(', ')}');

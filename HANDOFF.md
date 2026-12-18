@@ -223,3 +223,10 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
   at 600 symbol names; it now skips C++/Java symbols, scans whole files and sorts real paths first.
 - Report now also shows swkotor.ini (PC uses its [Alias] section for folder paths), the last 3 logs
   (matching lines and the tail), override and logs listings, movie names and OBB top-level files.
+- Report 3 (Dec 18): swkotor.ini has no [Alias] section. libKOTOR.so builds stream paths as
+  `HD0:STREAMMUSIC\%s`, `HD0:STREAMSOUNDS\%s`, `HD0:STREAMWAVES\%s` (and `\%s\%s\%s`), `HD0:MOVIES`, while
+  modules, lips and movies also have lowercase defaults (`.\modules`, `.\lips`, `.\movies`, `MOVIES:%s`).
+  Lowercase `files/modules` works, so the stream folders most likely need capitals: `files/STREAMMUSIC`.
+- `gamePathOf(key)` in layout.dart spells stream folders in capitals for the installer and the check;
+  install keys stay lowercase. Folder test 3: steady tone at `STREAMMUSIC/<obb name>`, beeps at
+  `STREAMMUSIC/<NAME IN CAPITALS>`; legal.bik copied over `movies/aspyr.bik` and `MOVIES/biologo.bik`.

@@ -4,6 +4,7 @@ import '../games.dart';
 import '../shizuku_bridge.dart';
 import 'installer.dart';
 import 'mod_store.dart';
+import 'layout.dart';
 import 'sync_plan.dart';
 
 /// What [GameTools.check] found in the game's mod folder.
@@ -60,7 +61,7 @@ class GameTools {
       // looked up one by one; override is listed once.
       int? size = onDisk[entry.key];
       if (entry.key.contains('/')) {
-        final st = await bridge.stat('$files/${entry.key}');
+        final st = await bridge.stat('$files/${gamePathOf(entry.key)}');
         size = st['exists'] == true ? (st['size'] as num).toInt() : null;
       }
       if (size == null) {

@@ -6,6 +6,7 @@ import '../games.dart';
 import '../patcher/patch_runner.dart';
 import '../patcher/base_files.dart';
 import '../shizuku_bridge.dart';
+import 'layout.dart';
 import 'mod_store.dart';
 import 'sync_plan.dart';
 
@@ -63,7 +64,7 @@ class Installer {
     final files = filesDir(storageRoots.first, package);
     // A bare name goes to override; `modules/x.mod`, `streammusic/y.wav`
     // and so on go to that folder under the game's files folder.
-    String pathOf(String key) => key.contains('/') ? '$files/$key' : '$folder/$key';
+    String pathOf(String key) => key.contains('/') ? '$files/${gamePathOf(key)}' : '$folder/$key';
     final total = plan.deletes.length + plan.copies.length;
     var done = 0;
 

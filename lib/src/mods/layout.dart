@@ -77,6 +77,18 @@ const skippedReasons = <String, String>{
   return null;
 }
 
+/// Folders the game opens through `HD0:<FOLDER>\<name>`, spelled in
+/// capitals. Android folder names are case-sensitive, and the phone test
+/// showed lowercase `files/streammusic` isn't read.
+const capitalFolders = {'streammusic', 'streamsounds', 'streamwaves', 'streamvoice'};
+
+/// The path under the game's files folder for an install key with a
+/// folder, with the folder spelled the way the game opens it.
+String gamePathOf(String key) {
+  final folder = folderOfKey(key);
+  return capitalFolders.contains(folder) ? '${folder.toUpperCase()}${key.substring(folder.length)}' : key;
+}
+
 /// The game folder an install key goes to: `override` for a bare name.
 String folderOfKey(String key) {
   final i = key.indexOf('/');

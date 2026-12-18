@@ -82,14 +82,17 @@ class _FolderTestPageState extends State<FolderTestPage> {
           ),
           const SizedBox(height: 12),
           Text('What it does', style: title),
-          const Text('• Music: every music track gets a steady tone in the music folder, and a beeping tone in '
-              'override. Which one you hear shows where the game reads music from.\n'
+          const Text('• Music: every music track gets a steady tone in a STREAMMUSIC folder, and beeps under the '
+              'same name in capitals. Which one you hear shows the spelling the game wants.\n'
+              '• Movies: the legal notice replaces the Aspyr logo (movies folder) and the BioWare logo (MOVIES '
+              'folder) at startup.\n'
               '• Areas: a copy of the Endar Spire module goes into the modules folder, with every dialog line '
               'changed to "${FolderTest.testLine}".\n'
               'Only new files are written, and Remove test files takes them out again.'),
           const SizedBox(height: 12),
           Text('Then', style: title),
-          const Text('1. Start KOTOR and listen to the main menu: normal music, a steady tone, or beeps.\n'
+          const Text('1. Start KOTOR. Watch the logos: does the legal notice show in place of the Aspyr logo, the '
+              'BioWare logo, or neither? Then listen to the main menu: normal music, a steady tone, or beeps.\n'
               '2. Start a new game. Trask\'s lines show the test line if the modules folder works. Listen to the '
               'Endar Spire\'s music too, since the menu may not use the music folder.\n'
               '3. Come back here and tap Remove test files. Your saves aren\'t touched, but don\'t keep playing '
