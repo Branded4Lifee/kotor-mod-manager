@@ -484,7 +484,9 @@ class FolderTest {
       final now = await hashes(() => bridge.copyOut('$_files/currentgame/${w.name}', tmp.path));
       final copies = <String, Map<String, String>>{};
       final mod = await hashes(() => bridge.copyOut('$_files/modules/$name', tmp.path));
-      if (mod != null) copies['the files/modules copy'] = mod;
+      if (mod != null) copies['the files/modules .rim copy'] = mod;
+      final modFile = await hashes(() => bridge.copyOut('$_files/modules/${name.replaceAll(RegExp(r'\.rim$'), '.mod')}', tmp.path));
+      if (modFile != null) copies['the files/modules .mod copy'] = modFile;
       for (final spot in obbModules['modules/$name'] ?? const <String>[]) {
         final obb = spot.split('|').first;
         final label = 'the ${obb.split('/').last.split('.').first} OBB copy';

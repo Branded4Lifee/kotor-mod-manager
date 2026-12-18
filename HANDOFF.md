@@ -411,3 +411,8 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - A `modules/<name>.mod` key is installed (installer.dart, `moduleParts`) as: `files/modules/<name>_s.rim` (everything but the area files), and for a game area, its `.are` and `.git` into override (named after the area, and override comes before module files). module.ifo is shared by every area, so the game's own stays. A new area goes in whole as `<name>.rim` + `<name>_s.rim`. The written files per key are kept in `installed/<game>.parts.json` (`ModuleFiles`) for removal and Check installed files. Older installs of the same key are put in again this way.
 - dialog.tlk goes to override again (lines are also written into the files that use them). Lip-sync and movies go to the patch OBB with stream audio.
 - Untested on the phone: whether override beats the main OBB for `.are`/`.git`. The Area check in the folder report now also says when a loaded area file matches the override copy.
+
+### Areas test: whole area in files/modules (Dec 18)
+- Area check after the override build: `m01aa.are`/`.git`/`module.ifo` still matched the main OBB, though the mod's (different) copies were in override. So override doesn't work for area files.
+- Now each `modules/<name>.mod` key goes in as `files/modules/<name>.rim` (module.ifo, .are, .git), `<name>_s.rim` (the rest) and `<name>.mod` (the whole PC file), with no override copies (`moduleInstallKeys`). Earlier layouts are removed and put in again. The Area check also compares with the `.mod`.
+- If the game still loads the main OBB copy, area files (.are/.git/.ifo) can't be changed on Android without the main OBB, which the game re-downloads when changed. Mods would then be limited to what lives in `_s.rim`, override and the patch OBB.

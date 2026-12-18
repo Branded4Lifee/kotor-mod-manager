@@ -83,10 +83,20 @@ class Installer {
     // Game areas from earlier builds (as .mod, as a .rim pair, or in an OBB)
     // go in again the current way.
     for (final key in installed.keys.where(isModuleModKey).toList()) {
-      if (parts.of(key) != null) continue;
-      for (final p in ['$files/$key', for (final k in rimKeysOf(key)) '$files/$k']) {
-        if ((await bridge.stat(p))['exists'] == true) await bridge.delete(p);
+      final had = parts.of(key);
+      if (had != null && had.toSet().containsAll(moduleInstallKeys(key)) && had.length == moduleInstallKeys(key).length) {
+        continue;
       }
+      for (final rel in {...?had, key, ...rimKeysOf(key)}) {
+        final p = '$files/$rel';
+        if ((await bridge.stat(p))['exists'] == true) await bridge.delete(p);
+        final backup = File(store.backupPath(game.id, rel));
+        if (await backup.exists()) {
+          await bridge.copyIn(p, backup.path);
+          await backup.delete();
+        }
+      }
+      await parts.set(key, null);
       installed[key] = installed[key]!.copyWith(sha1: SyncPlan.missing);
     }
     // The main OBB isn't changed any more; put back one an older build changed.
@@ -98,8 +108,6 @@ class Installer {
         result.problems.add('Main OBB: ${e.message}');
       }
     }
-    Set<String>? gameAreas;
-    Future<Set<String>> areas() async => gameAreas ??= await _gameAreas(package);
     final plan = SyncPlan.build(store.mods, installed, patched: patched);
     // A bare name goes to override; `modules/x.mod`, `streammusic/y.wav`
     // and so on go to that folder under the game's files folder.
@@ -188,18 +196,15 @@ class Installer {
       await step('Copying ${w.name}', () async {
         if (isModuleModKey(w.name)) {
           // See module_convert.dart for where each part of an area goes.
-          final split = moduleParts(await File(w.source ?? store.filePath(w.mod, w.file)).readAsBytes());
+          final modBytes = await File(w.source ?? store.filePath(w.mod, w.file)).readAsBytes();
+          final split = moduleParts(modBytes);
           final base = w.name.substring('modules/'.length, w.name.length - '.mod'.length);
-          final isGameArea = (await areas()).contains(base);
           final out = <String, Uint8List>{
+            'modules/$base.rim': Rim([
+              for (final e in split.area.entries) ArchiveEntry(ResKey.fromFileName(e.key)!, e.value),
+            ]).write(),
             'modules/${base}_s.rim': split.rest,
-            if (isGameArea) ...{
-              for (final e in split.area.entries)
-                if (e.key != 'module.ifo') '${game.modFolder}/${e.key}': e.value,
-            } else
-              'modules/$base.rim': Rim([
-                for (final e in split.area.entries) ArchiveEntry(ResKey.fromFileName(e.key)!, e.value),
-              ]).write(),
+            'modules/$base.mod': modBytes,
           };
           await bridge.mkdirs('$files/modules');
           for (final old in parts.of(w.name) ?? const <String>[]) {
@@ -279,26 +284,6 @@ class Installer {
     return result;
   }
 
-  /// Names of the game's own areas (`end_m01aa` for modules/end_m01aa.rim),
-  /// from the OBBs.
-  Future<Set<String>> _gameAreas(String package) async {
-    final out = <String>{};
-    final dir = obbDir(storageRoots.first, package);
-    for (final f in await bridge.list(dir)) {
-      if (f.isDir || !f.name.endsWith('.obb')) continue;
-      try {
-        for (final e in await bridge.zipList('$dir/${f.name}')) {
-          final n = e.name.toLowerCase();
-          if (n.startsWith('modules/') && n.endsWith('.rim') && !n.endsWith('_s.rim')) {
-            out.add(n.substring('modules/'.length, n.length - '.rim'.length));
-          }
-        }
-      } on Exception {
-        // An OBB that can't be read adds nothing.
-      }
-    }
-    return out;
-  }
 }
 
 /// The files (under the game's files folder) each installed game area was

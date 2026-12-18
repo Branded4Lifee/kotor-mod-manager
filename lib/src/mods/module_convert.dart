@@ -7,13 +7,18 @@ import '../patcher/formats/erf.dart';
 /// - `files/modules/<name>_s.rim` wins over the game's own copy (a test
 ///   dialog line showed in game), so the area's scripts, dialogs and
 ///   characters go there.
-/// - The area's own files (module.ifo, .are, .git) load only from the
-///   game's main OBB (area check), and the game downloads a fresh main OBB
-///   when that file changes. Files named after the area (.are, .git) go to
-///   override, which comes before the game's own files. module.ifo has the
-///   same name in every area, so it can't; the game's own stays.
-/// - A new area the game doesn't have goes in whole, as both `.rim` files in
-///   files/modules.
+/// - The area's own files (module.ifo, .are, .git) came from the main OBB
+///   even with copies in the patch OBB or in override (area check). The
+///   main OBB can't be changed: the game downloads a fresh copy.
+/// - Being tested: the whole area in files/modules, both as the `.rim` pair
+///   and as the PC-style `.mod`.
+
+/// The files (under the game's files folder) a `modules/<name>.mod` key is
+/// installed as.
+List<String> moduleInstallKeys(String key) {
+  final base = key.substring(0, key.length - '.mod'.length);
+  return ['$base.rim', '${base}_s.rim', key];
+}
 
 /// True for an install key like `modules/danm13.mod`.
 bool isModuleModKey(String key) => key.startsWith('modules/') && key.endsWith('.mod') && !key.contains('/', 8);
