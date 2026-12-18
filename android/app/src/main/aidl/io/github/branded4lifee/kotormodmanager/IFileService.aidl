@@ -35,7 +35,8 @@ interface IFileService {
 
     // Part of a big file (the end of the main OBB) into the descriptor.
     String readRange(String path, long offset, long length, in ParcelFileDescriptor dest) = 15;
-    // Cuts the file to [offset] bytes, then adds what the descriptor holds.
-    // Used to change the main OBB's file index without copying the whole file.
-    String writeAt(String path, long offset, in ParcelFileDescriptor src) = 16;
+    // Writes what the descriptor holds over the file's bytes from [offset],
+    // never changing the file's size. Used to change the main OBB, which the
+    // game checks by size, without copying the whole file.
+    String writeRange(String path, long offset, in ParcelFileDescriptor src) = 16;
 }

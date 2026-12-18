@@ -14,7 +14,7 @@ void main() {
     expect(rimKeysOf('modules/end_m01aa.mod'), ['modules/end_m01aa.rim', 'modules/end_m01aa_s.rim']);
   });
 
-  test('splitting keeps every resource in both .rim files, area files first in the main one', () {
+  test('splitting puts the area files in the main .rim and the rest in the _s.rim', () {
     final erf = Erf(entries: [
       ArchiveEntry(ResKey.fromFileName('end_trask01.dlg')!, Uint8List.fromList([1, 2])),
       ArchiveEntry(ResKey.fromFileName('module.ifo')!, Uint8List.fromList([3])),
@@ -22,8 +22,8 @@ void main() {
     ]);
     final split = splitModule(erf.write());
     final main = Rim.read(split.main), s = Rim.read(split.s);
-    expect(main.entries.map((e) => e.key.resref), ['module', 'end_m01aa', 'end_trask01']);
-    expect(s.entries.map((e) => e.key.resref), ['end_trask01', 'module', 'end_m01aa']);
+    expect(main.entries.map((e) => e.key.resref), ['module', 'end_m01aa']);
+    expect(s.entries.map((e) => e.key.resref), ['end_trask01']);
     expect(s.find(ResKey.fromFileName('end_trask01.dlg')!)!.data, [1, 2]);
     expect(main.find(ResKey.fromFileName('end_m01aa.git')!)!.data, [4, 5, 6]);
   });

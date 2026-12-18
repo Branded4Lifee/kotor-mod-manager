@@ -163,9 +163,10 @@ class ShizukuBridge {
   Future<void> readRange(String path, int offset, int length, String dest) =>
       _fs('readRange', {'path': path, 'offset': offset, 'length': length, 'dest': dest});
 
-  /// Cuts [path] to [offset] bytes, then adds the app file [src] at the end.
-  Future<void> writeAt(String path, int offset, String src) =>
-      _fs('writeAt', {'path': path, 'offset': offset, 'src': src});
+  /// Writes the app file [src] over [path]'s bytes from [offset], never
+  /// changing [path]'s size.
+  Future<void> writeRange(String path, int offset, String src) =>
+      _fs('writeRange', {'path': path, 'offset': offset, 'src': src});
 
   /// The first [count] bytes of a file as hex, and its size.
   Future<({String hex, int size})> head(String path, {int count = 16}) async {

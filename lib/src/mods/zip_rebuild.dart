@@ -156,65 +156,108 @@ class ZipRebuilder {
     throw const FileSystemException('Not a zip file');
   }
 
-  /// Changes a big zip without copying it: [tail] is the zip's original
-  /// bytes from its file list ([cdOffset]) to the end. Writes to [out] what
-  /// goes at [cdOffset] instead: [files] (stored), then the file list with
-  /// those names pointing at the new copies and every other file where it
-  /// was, then the end record. The old copies stay in the zip, unlisted.
-  /// Putting [tail] back at [cdOffset] gives the original zip again.
-  static Future<void> appendFiles(Uint8List tail, int cdOffset, Map<String, Object> files, String out) async {
+  /// The file list in [tail] (a zip's bytes from its file list to the end).
+  static List<ZipEntryInfo> listIn(Uint8List tail, int cdOffset) {
     final end = endRecord(tail, cdOffset + tail.length);
     if (end.cdOffset != cdOffset) throw const FileSystemException('The kept file list doesn\'t match the zip');
-    final old = _parse(Uint8List.sublistView(tail, 0, end.cdSize), end.count);
-    final comment = Uint8List.sublistView(tail, end.commentAt);
+    return _parse(Uint8List.sublistView(tail, 0, end.cdSize), end.count);
+  }
+
+  /// Plans changing a big zip without changing its size, for a file that a
+  /// game checks by size. [tail] is the zip's original bytes from its file
+  /// list ([cdOffset]) to the end. [files] (stored) go over the space of
+  /// the files they replace and of the files [spare] picks (dropped from the
+  /// list), placed so they fit; the new file list goes where the old one
+  /// was, and the zip comment takes up what's left, so the size stays the
+  /// same. Returns the writes to make: data first, then the new list.
+  static ({List<({int offset, Uint8List bytes})> writes, Uint8List tail}) sameSizePlan(
+    Uint8List tail,
+    int cdOffset,
+    Map<String, Uint8List> files,
+    bool Function(String name) spare,
+  ) {
+    final end = endRecord(tail, cdOffset + tail.length);
+    if (end.cdOffset != cdOffset) throw const FileSystemException('The kept file list doesn\'t match the zip');
+    final old = _parse(Uint8List.sublistView(tail, 0, end.cdSize), end.count)
+      ..sort((a, b) => a.localOffset.compareTo(b.localOffset));
     final replacing = {for (final n in files.keys) n.toLowerCase()};
-    final output = await File(out).open(mode: FileMode.write);
-    try {
-      final newDir = BytesBuilder(copy: false);
-      var count = 0;
-      for (final e in old) {
-        if (replacing.contains(e.name.toLowerCase())) continue;
-        newDir.add(e.dirRecord);
-        count++;
+    bool freed(ZipEntryInfo e) => replacing.contains(e.name.toLowerCase()) || spare(e.name);
+
+    // Space each freed file takes up to the next file, joined when side by side.
+    final holes = <List<int>>[]; // [start, end]
+    for (var i = 0; i < old.length; i++) {
+      if (!freed(old[i])) continue;
+      final start = old[i].localOffset;
+      final stop = i + 1 < old.length ? old[i + 1].localOffset : cdOffset;
+      if (holes.isNotEmpty && holes.last[1] == start) {
+        holes.last[1] = stop;
+      } else {
+        holes.add([start, stop]);
       }
-      var at = cdOffset;
-      for (final f in files.entries) {
-        final name = Uint8List.fromList(f.key.codeUnits);
-        final source = f.value;
-        final Uint8List bytes = source is Uint8List
-            ? source
-            : source is File
-                ? await source.readAsBytes()
-                : throw ArgumentError('Not bytes or a file: ${f.key}');
-        final crc = crc32(bytes);
-        await output.writeFrom(_header(_localSig, 30, name.length, bytes.length, crc));
-        await output.writeFrom(name);
-        await output.writeFrom(bytes);
-        final record = _header(_cdSig, 46, name.length, bytes.length, crc);
-        ByteData.sublistView(record).setUint32(42, at, Endian.little);
-        newDir
-          ..add(record)
-          ..add(name);
-        at += 30 + name.length + bytes.length;
-        count++;
-        _checkSize(at);
-      }
-      if (count > 0xFFFF) throw const FileSystemException('Too many files for this zip');
-      final dirBytes = newDir.takeBytes();
-      await output.writeFrom(dirBytes);
-      _checkSize(at + dirBytes.length);
-      final eocd = ByteData(22);
-      eocd.setUint32(0, _eocdSig, Endian.little);
-      eocd.setUint16(8, count, Endian.little);
-      eocd.setUint16(10, count, Endian.little);
-      eocd.setUint32(12, dirBytes.length, Endian.little);
-      eocd.setUint32(16, at, Endian.little);
-      eocd.setUint16(20, comment.length, Endian.little);
-      await output.writeFrom(eocd.buffer.asUint8List());
-      await output.writeFrom(comment);
-    } finally {
-      await output.close();
     }
+
+    // Biggest files first, each into the smallest hole it fits.
+    final placed = <int, BytesBuilder>{}; // hole start -> bytes written there
+    final newDir = BytesBuilder(copy: false);
+    var count = 0;
+    for (final e in old) {
+      if (freed(e)) continue;
+      newDir.add(e.dirRecord);
+      count++;
+    }
+    final order = files.entries.toList()..sort((a, b) => b.value.length.compareTo(a.value.length));
+    final room = {for (final h in holes) h[0]: h[1] - h[0]};
+    for (final f in order) {
+      final name = Uint8List.fromList(f.key.codeUnits);
+      final need = 30 + name.length + f.value.length;
+      int? best;
+      for (final h in holes) {
+        final left = room[h[0]]!;
+        if (left >= need && (best == null || left < room[best]!)) best = h[0];
+      }
+      if (best == null) {
+        final free = room.values.fold<int>(0, (a, b) => a + b);
+        throw FileSystemException('Not enough room in the main OBB for ${f.key} '
+            '(${(need / 1048576).toStringAsFixed(1)} MB needed, ${(free / 1048576).toStringAsFixed(1)} MB left)');
+      }
+      final hole = holes.firstWhere((h) => h[0] == best);
+      final at = hole[1] - room[best]!;
+      room[best] = room[best]! - need;
+      final crc = crc32(f.value);
+      (placed[best] ??= BytesBuilder(copy: false))
+        ..add(_header(_localSig, 30, name.length, f.value.length, crc))
+        ..add(name)
+        ..add(f.value);
+      final record = _header(_cdSig, 46, name.length, f.value.length, crc);
+      ByteData.sublistView(record).setUint32(42, at, Endian.little);
+      newDir
+        ..add(record)
+        ..add(name);
+      count++;
+    }
+    if (count > 0xFFFF) throw const FileSystemException('Too many files for this zip');
+    final dirBytes = newDir.takeBytes();
+    final oldComment = Uint8List.sublistView(tail, end.commentAt);
+    final commentLength = tail.length - dirBytes.length - 22;
+    if (commentLength < oldComment.length || commentLength > 0xFFFF) {
+      throw const FileSystemException('The main OBB\'s file list can\'t keep its size with these changes');
+    }
+    final eocd = ByteData(22)
+      ..setUint32(0, _eocdSig, Endian.little)
+      ..setUint16(8, count, Endian.little)
+      ..setUint16(10, count, Endian.little)
+      ..setUint32(12, dirBytes.length, Endian.little)
+      ..setUint32(16, cdOffset, Endian.little)
+      ..setUint16(20, commentLength, Endian.little);
+    final newTail = Uint8List(tail.length)
+      ..setAll(0, dirBytes)
+      ..setAll(dirBytes.length, eocd.buffer.asUint8List())
+      ..setAll(dirBytes.length + 22, oldComment)
+      ..fillRange(dirBytes.length + 22 + oldComment.length, tail.length, 0x20);
+    return (
+      writes: [for (final e in placed.entries) (offset: e.key, bytes: e.value.takeBytes())],
+      tail: newTail,
+    );
   }
 
   static void _checkSize(int at) {

@@ -146,7 +146,7 @@ object HelperMain {
                     "listTo" -> send(o) { service.listTo(a[0], it) }
                     "zipListTo" -> send(o) { service.zipListTo(a[0], it) }
                     "readRange" -> send(o) { service.readRange(a[0], a[1].toLong(), a[2].toLong(), it) }
-                    "writeAt" -> receive(i) { service.writeAt(a[0], a[1].toLong(), it) }
+                    "writeRange" -> receive(i) { service.writeRange(a[0], a[1].toLong(), it) }
                     else -> Wire.error(IllegalArgumentException("Unknown call $op"))
                 }
                 Wire.writeStr(o, result)
@@ -270,8 +270,8 @@ class HelperClient(private val port: Int, private val token: String) : IFileServ
     override fun readRange(path: String, offset: Long, length: Long, dest: ParcelFileDescriptor): String =
         call("readRange", path, offset.toString(), length.toString()) { i, _ -> receiveTo(i, dest) }
 
-    override fun writeAt(path: String, offset: Long, src: ParcelFileDescriptor): String =
-        call("writeAt", path, offset.toString()) { i, o ->
+    override fun writeRange(path: String, offset: Long, src: ParcelFileDescriptor): String =
+        call("writeRange", path, offset.toString()) { i, o ->
             ParcelFileDescriptor.AutoCloseInputStream(src).use { Wire.sendChunks(it, o) }
             o.flush()
             Wire.readStr(i)

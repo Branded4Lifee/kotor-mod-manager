@@ -397,3 +397,11 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - Routing: `isMainObbKey` (modules, lips, dialog.tlk) goes to `MainObbMods`; other OBB keys (stream audio, movies) go to the patch OBB.
 - Folder report's Area check now lists every copy (files/modules, main OBB, patch OBB) that matches each loaded area file.
 - Risk: the game or Play's downloader may check the main OBB's size. If the game refuses to start, Remove all mods puts it back.
+
+### Main OBB keeps its exact size (Dec 18)
+- After the append build, the game downloaded a fresh main OBB on start: it checks the main OBB's size (the patch OBB's size change was fine earlier).
+- `ZipRebuilder.sameSizePlan`: mod files (stored) go into the space of the files they replace plus "spare" files (`spareInMainObb`: dialogde/es/fr/it.tlk and de/es/fr/it subtitle .txt, dropped from the file list), best fit, largest first. The new file list goes at the old one's offset; the zip comment pads to the old length, so the file size never changes.
+- `MainObbMods`: keeps the original file list and every byte range it writes over (`main_obb/<game>/saved_<offset>.bin`), writes data first and the list last, and restores the list first and data after. It tells the app's own file from the game's by hashing the file list (sha1), so a fresh download from the game is taken as the original.
+- File service: `writeAt` became `writeRange` (overwrite, never changes the size).
+- `splitModule` no longer duplicates: main `.rim` = module.ifo, .are, .git; `_s.rim` = the rest (matches the game's working copy in currentgame).
+- Assumes the game runs in English. Other languages' dialog files are unusable while mods are in.

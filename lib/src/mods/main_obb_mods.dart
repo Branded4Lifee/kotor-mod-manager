@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 import '../games.dart';
 import '../shizuku_bridge.dart';
 import 'mod_store.dart';
@@ -9,15 +11,23 @@ import 'module_convert.dart';
 import 'obb_mods.dart';
 import 'zip_rebuild.dart';
 
+/// True for a file in the main OBB that only matters when the game runs in
+/// another language: the German, Spanish, French and Italian dialog files
+/// and movie subtitles. Their space holds mod files.
+bool spareInMainObb(String name) {
+  final n = name.toLowerCase();
+  return RegExp(r'^dialog(de|es|fr|it)\.tlk$').hasMatch(n) || RegExp(r'\.(de|es|fr|it)sub\.txt$').hasMatch(n);
+}
+
 /// Puts mod game areas, lip-sync and dialog.tlk into the game's main OBB.
 ///
 /// The phone showed the game loads an area's main files only from the main
-/// OBB, even when the patch OBB holds a copy (Dec 18 area check). The main
-/// OBB is well over a gigabyte, so it isn't copied: the app keeps the OBB's
-/// original file list (its last few MB), adds the mod files after the
-/// original data, and writes a new file list that points the changed names
-/// at them. Putting the kept file list back gives the original OBB again,
-/// byte for byte.
+/// OBB (Dec 18 area check), and that it downloads a fresh main OBB when the
+/// file's size changes. So the size never changes: mod files go over the
+/// space of the files they replace and of the other languages' dialog files
+/// and subtitles, and the new file list goes where the old one was. The app
+/// keeps every byte it writes over, so uninstall puts the original back
+/// exactly.
 class MainObbMods {
   MainObbMods(this.bridge, this.store, this.game, this.package);
 
@@ -29,6 +39,7 @@ class MainObbMods {
   Directory get _dir => Directory('${store.root}/main_obb/${game.id}');
   File get _recordFile => File('${_dir.path}/record.json');
   File get _tailFile => File('${_dir.path}/original_list.bin');
+  File _saved(int offset) => File('${_dir.path}/saved_$offset.bin');
 
   Future<Map<String, dynamic>?> record() async {
     if (!await _recordFile.exists()) return null;
@@ -37,8 +48,7 @@ class MainObbMods {
 
   Future<void> _save(Map<String, dynamic>? r) async {
     if (r == null) {
-      if (await _recordFile.exists()) await _recordFile.delete();
-      if (await _tailFile.exists()) await _tailFile.delete();
+      if (await _dir.exists()) await _dir.delete(recursive: true);
       return;
     }
     await _dir.create(recursive: true);
@@ -54,67 +64,89 @@ class MainObbMods {
 
   Future<int> _size(String path) async => ((await bridge.stat(path))['size'] as num).toInt();
 
-  /// True when the main OBB is still the one the app wrote, holding [keys].
+  static String _hash(List<int> bytes) => sha1.convert(bytes).toString();
+
+  Future<Uint8List> _read(String path, int offset, int length) async {
+    final tmp = File('${_dir.path}/read.tmp');
+    await _dir.create(recursive: true);
+    await bridge.readRange(path, offset, length, tmp.path);
+    final bytes = await tmp.readAsBytes();
+    await tmp.delete();
+    if (bytes.length != length) throw const FileSystemException('Couldn\'t read the main OBB');
+    return bytes;
+  }
+
+  Future<void> _write(String path, int offset, Uint8List bytes) async {
+    final tmp = File('${_dir.path}/write.tmp');
+    await tmp.writeAsBytes(bytes, flush: true);
+    try {
+      await bridge.writeRange(path, offset, tmp.path);
+    } finally {
+      await tmp.delete();
+    }
+  }
+
+  /// Where the main OBB stands: 'mods' when it holds what the app wrote,
+  /// 'original' when it's the game's own file, 'other' when neither.
+  Future<String> _state(Map<String, dynamic> r, String path) async {
+    final cdOffset = r['cdOffset'] as int;
+    final size = await _size(path);
+    if (size != r['originalSize']) return 'other';
+    final now = _hash(await _read(path, cdOffset, size - cdOffset));
+    if (now == r['writtenHash']) return 'mods';
+    if (now == r['originalHash']) return 'original';
+    return 'other';
+  }
+
+  /// True when the main OBB still holds what the app wrote, with [keys].
   Future<bool> holds(Iterable<String> keys) async {
     final r = await record();
     if (r == null) return keys.isEmpty;
     final name = await _mainName();
-    if (name != r['mainName']) return false;
+    if (name != r['mainName'] || r['writtenHash'] == null) return false;
     final entries = (r['entries'] as Map).cast<String, String>();
-    return await _size('${obbDir(storageRoots.first, package)}/$name') == r['writtenSize'] &&
-        keys.every(entries.containsKey);
+    return keys.every(entries.containsKey) && await _state(r, '${obbDir(storageRoots.first, package)}/$name') == 'mods';
   }
 
   /// Makes the main OBB hold exactly [wanted] (install key to file) on top
-  /// of the original.
+  /// of the original, at the same size.
   Future<void> sync(Map<String, ObbFile> wanted, void Function(String) progress) async {
     final dir = obbDir(storageRoots.first, package);
     final name = await _mainName();
     if (name == null) throw const FileSystemException('Couldn\'t find the game\'s main OBB');
     final path = '$dir/$name';
-    final size = await _size(path);
     var r = await record();
-    if (r != null && (r['mainName'] != name || size != r['writtenSize'])) {
-      // The game put a new main OBB in place, so the mod files are gone and
-      // that file is the original now.
-      progress('The game\'s main OBB changed, probably in an update; starting again from the new one');
+    if (r != null && (r['mainName'] != name || r['writtenHash'] == null)) {
+      // From an older build, or another file: the game's file is the original.
       await _save(null);
       r = null;
     }
-    if (wanted.isEmpty) {
-      if (r != null) await _putBack(r, path, progress);
-      return;
+    if (r != null) {
+      final state = await _state(r, path);
+      if (state != 'mods') {
+        // The game put its own main OBB back (a fresh download or an update).
+        progress('The game\'s main OBB was replaced; starting again from the game\'s copy');
+        await _save(null);
+        r = null;
+      }
     }
     final tags = {for (final e in wanted.entries) e.key: e.value.tag};
     if (r != null && _same((r['entries'] as Map).cast<String, String>(), tags)) return;
+    if (r != null) {
+      await _putBack(r, path, progress);
+      r = null;
+    }
+    if (wanted.isEmpty) return;
 
-    await _dir.create(recursive: true);
-    if (r == null) {
-      progress('Keeping the main OBB\'s original file list');
-      final endFile = File('${_dir.path}/end.tmp');
-      final endLength = size < 65557 ? size : 65557;
-      await bridge.readRange(path, size - endLength, endLength, endFile.path);
-      final end = ZipRebuilder.endRecord(await endFile.readAsBytes(), size);
-      await endFile.delete();
-      await bridge.readRange(path, end.cdOffset, size - end.cdOffset, _tailFile.path);
-      if (await _tailFile.length() != size - end.cdOffset) {
-        await _tailFile.delete();
-        throw const FileSystemException('The main OBB\'s file list came out the wrong size, so nothing was changed');
-      }
-      r = {'mainName': name, 'originalSize': size, 'cdOffset': end.cdOffset, 'writtenSize': size, 'entries': <String, String>{}};
-      await _save(r);
-    }
-    final cdOffset = r['cdOffset'] as int;
-    final originalSize = r['originalSize'] as int;
-    if (!await _tailFile.exists() || await _tailFile.length() != originalSize - cdOffset) {
-      throw const FileSystemException('The kept file list of the main OBB is missing, so the OBB wasn\'t changed');
-    }
+    final size = await _size(path);
+    progress('Reading the main OBB\'s file list');
+    final endLength = size < 65557 ? size : 65557;
+    final end = ZipRebuilder.endRecord(await _read(path, size - endLength, endLength), size);
+    final tail = await _read(path, end.cdOffset, size - end.cdOffset);
 
     progress('Getting ${wanted.length} mod files ready for the main OBB');
-    final names = <String, String>{
-      for (final e in await bridge.zipList(path)) e.name.toLowerCase(): e.name,
-    };
-    final files = <String, Object>{};
+    final names = {for (final e in ZipRebuilder.listIn(tail, end.cdOffset)) e.name.toLowerCase(): e.name};
+    final files = <String, Uint8List>{};
     for (final e in wanted.entries) {
       if (isModuleModKey(e.key)) {
         final split = splitModule(await File(e.value.source).readAsBytes());
@@ -122,42 +154,67 @@ class MainObbMods {
         files[ObbMods.obbNameOf(keys[0], names)] = split.main;
         files[ObbMods.obbNameOf(keys[1], names)] = split.s;
       } else {
-        files[ObbMods.obbNameOf(e.key, names)] = File(e.value.source);
+        files[ObbMods.obbNameOf(e.key, names)] = await File(e.value.source).readAsBytes();
       }
     }
-    final work = File('${_dir.path}/work.bin');
+    final plan = ZipRebuilder.sameSizePlan(tail, end.cdOffset, files, spareInMainObb);
+
+    // Keep everything that gets written over, then write the data, then the
+    // new file list last, so the game never sees a list pointing at
+    // half-written files.
+    await _save(null);
+    await _dir.create(recursive: true);
+    await _tailFile.writeAsBytes(tail, flush: true);
+    final saved = <Map<String, int>>[];
+    for (final w in plan.writes) {
+      progress('Keeping the part of the main OBB the mod files go over');
+      await _saved(w.offset).writeAsBytes(await _read(path, w.offset, w.bytes.length), flush: true);
+      saved.add({'offset': w.offset, 'length': w.bytes.length});
+    }
+    r = {
+      'mainName': name,
+      'originalSize': size,
+      'cdOffset': end.cdOffset,
+      'originalHash': _hash(tail),
+      'writtenHash': _hash(plan.tail),
+      'saved': saved,
+      'entries': tags,
+    };
+    await _save(r);
     try {
-      progress('Adding ${files.length} files to the main OBB');
-      final tail = await _tailFile.readAsBytes();
-      await ZipRebuilder.appendFiles(Uint8List.fromList(tail), cdOffset, files, work.path);
-      final expected = cdOffset + await work.length();
-      await bridge.writeAt(path, cdOffset, work.path);
-      final now = await _size(path);
-      if (now != expected) {
-        await _putBack(r, path, progress);
-        throw const FileSystemException('The main OBB didn\'t change properly, so its original file list was put back');
+      for (final w in plan.writes) {
+        progress('Writing mod files into the main OBB');
+        await _write(path, w.offset, w.bytes);
       }
-      r['writtenSize'] = now;
-      r['entries'] = tags;
-      await _save(r);
-    } finally {
-      if (await work.exists()) await work.delete();
+      progress('Writing the main OBB\'s new file list');
+      await _write(path, end.cdOffset, plan.tail);
+      if (await _size(path) != size || await _state(r, path) != 'mods') {
+        throw const FileSystemException('The main OBB didn\'t change properly');
+      }
+    } catch (_) {
+      await _putBack(r, path, progress);
+      rethrow;
     }
   }
 
   Future<void> _putBack(Map<String, dynamic> r, String path, void Function(String) progress) async {
+    progress('Putting the main OBB back the way it was');
     final cdOffset = r['cdOffset'] as int;
-    final originalSize = r['originalSize'] as int;
-    if (!await _tailFile.exists() || await _tailFile.length() != originalSize - cdOffset) {
+    if (!await _tailFile.exists()) {
       throw const FileSystemException('The kept file list of the main OBB is missing, so it can\'t go back');
     }
-    progress('Putting the main OBB back the way it was');
-    await bridge.writeAt(path, cdOffset, _tailFile.path);
-    final now = await _size(path);
-    if (now != originalSize) {
-      r['writtenSize'] = now;
-      await _save(r);
-      throw const FileSystemException('The main OBB didn\'t go back properly; its original file list is still in the app');
+    // The original list first, so the game never sees a list pointing at
+    // half-restored files.
+    await _write(path, cdOffset, await _tailFile.readAsBytes());
+    for (final s in (r['saved'] as List).cast<Map<String, dynamic>>()) {
+      final f = _saved(s['offset'] as int);
+      if (!await f.exists() || await f.length() != s['length']) {
+        throw const FileSystemException('A kept part of the main OBB is missing, so it can\'t go back fully');
+      }
+      await _write(path, s['offset'] as int, await f.readAsBytes());
+    }
+    if (await _state(r, path) != 'original') {
+      throw const FileSystemException('The main OBB didn\'t go back properly; the kept parts are still in the app');
     }
     await _save(null);
   }

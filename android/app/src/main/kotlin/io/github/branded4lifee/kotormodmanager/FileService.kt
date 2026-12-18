@@ -125,18 +125,19 @@ class FileService : IFileService.Stub() {
         out.put("size", length)
     }
 
-    override fun writeAt(path: String, offset: Long, src: ParcelFileDescriptor): String = result { out ->
+    override fun writeRange(path: String, offset: Long, src: ParcelFileDescriptor): String = result { out ->
         val f = File(path)
-        if (!f.isFile || offset < 0 || offset > f.length()) {
+        if (!f.isFile || offset < 0) {
             src.close()
             throw IllegalArgumentException("Can't write there")
         }
-        // Read everything first, so a broken transfer never cuts the file.
-        val tmp = File(f.parentFile, ".${f.name}.kmm-tail")
+        // Read everything first, so a broken transfer never leaves half a write.
+        val tmp = File(f.parentFile, ".${f.name}.kmm-part")
         ParcelFileDescriptor.AutoCloseInputStream(src).use { input -> tmp.outputStream().use { input.copyTo(it, BUFFER) } }
         try {
+            val size = f.length()
+            if (offset + tmp.length() > size) throw IllegalArgumentException("That would make the file bigger")
             java.io.RandomAccessFile(f, "rw").use { raf ->
-                raf.setLength(offset)
                 raf.seek(offset)
                 tmp.inputStream().use { input ->
                     val buf = ByteArray(BUFFER)
@@ -148,6 +149,7 @@ class FileService : IFileService.Stub() {
                 }
                 raf.fd.sync()
             }
+            if (f.length() != size) throw IllegalStateException("The file size changed")
         } finally {
             tmp.delete()
         }
