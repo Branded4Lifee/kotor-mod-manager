@@ -44,7 +44,7 @@ Never edit the APK or OBB: the game rejects changed OBBs and downloads them agai
 
 ## Build it yourself
 
-Needs Flutter (stable) and Android SDK 35 or later.
+Needs Flutter 3.50 or later (stable), Java 17 and Android SDK 36.
 
 ```
 flutter pub get
