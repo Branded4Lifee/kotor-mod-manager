@@ -5,6 +5,7 @@ import 'mods/layout.dart';
 import 'mods/mod.dart';
 import 'mods/sync_plan.dart';
 import 'patcher/namespaces.dart';
+import 'patcher/installer_summary.dart';
 import 'patcher/patch_runner.dart';
 import 'patcher/patcher.dart';
 import 'ui/theme.dart';
@@ -41,6 +42,7 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
 
   List<PatchOption> _options = const [];
   SavedPatchLog? _log;
+  InstallerSummary? _summary;
 
   @override
   void initState() {
@@ -53,10 +55,12 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
     if (runner == null || mod.patcherDir == null) return;
     final options = await runner.options(mod);
     final log = await runner.savedLog(mod);
+    final summary = await runner.summary(mod);
     if (mounted) {
       setState(() {
         _options = options;
         _log = log;
+        _summary = summary;
       });
     }
   }
@@ -65,6 +69,8 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
     if (id == null) return;
     setState(() => mod.patchOption = id);
     await widget.onChanged();
+    final summary = await widget.runner?.summary(mod);
+    if (mounted) setState(() => _summary = summary);
   }
 
   Future<void> _setRoot(String root, bool on) async {
@@ -143,7 +149,8 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
               const SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 StatusPill(mod.enabled ? 'On' : 'Off', tone: mod.enabled ? Tone.good : Tone.info),
-                StatusPill('${files.length} files'),
+                if (files.isNotEmpty || layout.kind != ModKind.patcher) StatusPill('${files.length} files'),
+                if (mod.patcherDir != null) const StatusPill('Runs its installer'),
                 if (installedHere > 0) StatusPill('$installedHere in the game', tone: Tone.good),
               ]),
               const SizedBox(height: 8),
@@ -168,6 +175,15 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
                 ),
               ),
             ),
+          ],
+          if (_summary case final sum? when !sum.isEmpty) ...[
+            const SectionTitle('What its installer does'),
+            Panel(children: [
+              BulletList(sum.lines),
+              const SizedBox(height: 8),
+              Text('This runs when you tap Apply to game. The files it makes then show in the game\'s override '
+                  'or modules folder.', style: small),
+            ]),
           ],
           if (_log case final log?) ...[
             SectionTitle(log.failed ? 'Last install failed' : 'Last install · ${log.optionName}'),
@@ -229,8 +245,8 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
               ),
             ),
           ],
-          SectionTitle('Files it installs (${files.length})'),
-          Card(
+          if (files.isNotEmpty || layout.kind != ModKind.patcher) SectionTitle('Files it installs (${files.length})'),
+          if (files.isNotEmpty || layout.kind != ModKind.patcher) Card(
             child: ExpansionTile(
               title: Text(files.isEmpty ? 'No files' : 'Show all ${files.length} files'),
               initiallyExpanded: files.length <= 8,
@@ -245,10 +261,12 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
             ),
           ),
           if (layout.skipped.isNotEmpty) ...[
-            SectionTitle('Not installed (${layout.skipped.length})'),
+            SectionTitle(mod.patcherDir != null ? 'Extra files (${layout.skipped.length})' : 'Not installed (${layout.skipped.length})'),
             Card(
               child: ExpansionTile(
-                title: const Text('Files the game doesn\'t load'),
+                title: Text(mod.patcherDir != null
+                    ? 'Not copied. The installer brings what the game needs.'
+                    : 'Files the game doesn\'t load'),
                 children: [
                   for (final path in layout.skipped.take(100))
                     ListTile(

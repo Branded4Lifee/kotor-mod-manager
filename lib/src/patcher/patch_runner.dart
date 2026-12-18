@@ -10,6 +10,7 @@ import 'formats/erf.dart';
 import 'formats/res_type.dart';
 import 'formats/tlk.dart';
 import 'ini.dart';
+import 'installer_summary.dart';
 import 'namespaces.dart';
 import 'patcher.dart';
 
@@ -153,6 +154,13 @@ class PatchRunner {
       }
     }
     return out;
+  }
+
+  /// What the chosen option's installer will change, or null when it can't be read.
+  Future<InstallerSummary?> summary(Mod mod) async {
+    final option = await chosenOption(mod);
+    final bytes = await _modBytes(mod, option.iniName, dataPath: option.dataPath, root: option.root);
+    return bytes == null ? null : InstallerSummary.of(IniFile.fromBytes(bytes));
   }
 
   /// The option that will be used for [mod].
