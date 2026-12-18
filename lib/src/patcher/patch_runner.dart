@@ -79,7 +79,7 @@ class SavedPatchLog {
 ///
 /// Output goes to `<app files>/patched/<game>/<mod id>/`.
 class PatchRunner {
-  PatchRunner(this.store, this.gameId, {this.baseModule});
+  PatchRunner(this.store, this.gameId, {this.baseModule, this.baseResource});
 
   final ModStore store;
   final String gameId;
@@ -88,6 +88,10 @@ class PatchRunner {
   /// file name, or gives null. Set when the app can reach the game's files.
   final Future<Uint8List?> Function(String archive)? baseModule;
   final _modules = <String, Map<ResKey, Uint8List>?>{};
+
+  /// Reads any of the game's untouched base files by name (from its BIFs),
+  /// or gives null.
+  final Future<Uint8List?> Function(String name)? baseResource;
 
   Future<Uint8List?> _baseModuleFile(String archive, String name) async {
     final key = ResKey.fromFileName(name);
@@ -135,9 +139,19 @@ class PatchRunner {
 
   /// The install options in [mod]'s namespaces.ini; empty when it has none.
   Future<List<PatchOption>> options(Mod mod) async {
-    final bytes = await _modBytes(mod, 'namespaces.ini');
-    if (bytes == null) return const [];
-    return PatchOption.listFrom(IniFile.fromBytes(bytes));
+    final dirs = mod.installerDirs;
+    final out = <PatchOption>[];
+    for (final dir in dirs) {
+      final bytes = await _modBytes(mod, 'namespaces.ini', root: dir);
+      if (bytes != null) {
+        final list = PatchOption.listFrom(IniFile.fromBytes(bytes));
+        out.addAll(dirs.length == 1 ? list : list.map((o) => o.inFolder(dir)));
+      } else if (dirs.length > 1) {
+        out.add(PatchOption(
+            id: '$dir|', name: dir.isEmpty ? 'Main installer' : dir, description: '', iniName: 'changes.ini', dataPath: '', root: dir));
+      }
+    }
+    return out;
   }
 
   /// The option that will be used for [mod].
@@ -166,9 +180,9 @@ class PatchRunner {
       final dir = modOutDir(mod.id);
       await Directory(dir).create(recursive: true);
       try {
-        final iniBytes = await _modBytes(mod, option.iniName, option.dataPath);
+        final iniBytes = await _modBytes(mod, option.iniName, dataPath: option.dataPath, root: option.root);
         if (iniBytes == null) throw PatchError('${option.iniName} is missing from the mod');
-        final io = _RunIO(this, mod, option.dataPath, current, tlkPath);
+        final io = _RunIO(this, mod, option.dataPath, current, tlkPath, root: option.root);
         final result = await Patcher(IniFile.fromBytes(iniBytes), io).run();
         run.log.addAll(result.log);
         run.uncompiled.addAll(result.uncompiled);
@@ -221,8 +235,8 @@ class PatchRunner {
 
   /// Finds a file in the mod's installer folder, ignoring case. Looks in
   /// the option's folder first, then the installer folder itself.
-  Future<Uint8List?> _modBytes(Mod mod, String name, [String dataPath = '']) async {
-    final root = mod.patcherDir;
+  Future<Uint8List?> _modBytes(Mod mod, String name, {String dataPath = '', String? root}) async {
+    root ??= mod.patcherDir;
     if (root == null) return null;
     final prefix = root.isEmpty ? '' : '$root/';
     final wanted = [
@@ -243,7 +257,9 @@ extension on PatchLevel {
 }
 
 class _RunIO implements PatchIO {
-  _RunIO(this.runner, this.mod, this.dataPath, this.current, this.tlkPath);
+  _RunIO(this.runner, this.mod, this.dataPath, this.current, this.tlkPath, {this.root});
+
+  final String? root;
 
   final PatchRunner runner;
   final Mod mod;
@@ -260,11 +276,16 @@ class _RunIO implements PatchIO {
   @override
   Future<Uint8List?> base(String name) async {
     final f = File('${runner._baseDir}/2da/${name.toLowerCase()}');
-    return await f.exists() ? f.readAsBytes() : null;
+    if (await f.exists()) return f.readAsBytes();
+    try {
+      return await runner.baseResource?.call(name);
+    } on Exception {
+      return null;
+    }
   }
 
   @override
-  Future<Uint8List?> modFile(String name) => runner._modBytes(mod, name, dataPath);
+  Future<Uint8List?> modFile(String name) => runner._modBytes(mod, name, dataPath: dataPath, root: root);
 
   @override
   Future<Uint8List?> baseScript(String name) async {

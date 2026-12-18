@@ -174,3 +174,15 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 
 ## Apply button for installer mods
 - "Apply to game" used to show only when loose files had changed, so a switched-on installer mod that had never run gave no Apply button. It now shows whenever an installer mod is switched on, with a line saying how many run on apply. New mods still start switched off; the message after adding one says to switch it on first.
+
+## Installer coverage push (aim: install any PC or Android mod)
+- Base files on demand: copyIn keeps chitin.key and saves a 'bifs' map (BIF name to file or OBB entry). `BaseFiles.resource(name)` reads any base resource from its BIF/BZF (cached in base/<game>/bif/). Installer passes it to PatchRunner as `baseResource`; `PatchIO.base` falls back to it.
+- Starting copy for GFF/SSF/HACK (`_startingCopy`): this run, then earlier mods in override, then the mod's copy, then the game's base copy. `!ReplaceFile=1` starts from the mod's copy.
+- TLKList: `AppendFile#=x.tlk` (section `StrRef#=line`) and `ReplaceFile#=x.tlk` (section `dialogLine=line`).
+- GFFList: `2DAMEMORY#=!FieldPath` in AddField sections; `2DAMEMORY#=Field\Path` in a file section stores that field's value; `Path=` and modify keys take tokens; `StrRef` field type.
+- HACKList: hex offsets (0x..), `u8:`/`u16:`/`u32:` value sizes (16-bit default), hex values.
+- InstallList: `!SourceFolder`. Other game folders (streamwaves, movies, lips...) are inside the OBB on the phone, so they are skipped with a clear warning.
+- [Settings] Required: a missing file is a warning (hand-placed override files aren't known to the app).
+- Several installer folders in one archive (each with changes.ini or namespaces.ini) become install options (`Mod.installerDirs`, `PatchOption.root`, ids are `folder|option`).
+- Tests: 65 pass.
+- Still open: mods that ship whole modules (.mod/.rim) or files for streamwaves/movies need proof of where the Android game reads them.

@@ -64,13 +64,24 @@ class Mod {
 
   /// The installer's data folder inside the archive (usually ending in
   /// `tslpatchdata`), or null when the mod has no installer.
-  late final String? patcherDir = () {
+  late final String? patcherDir = installerDirs.isEmpty ? null : installerDirs.first;
+
+  /// Every installer folder in the archive: a folder holding changes.ini
+  /// or namespaces.ini (usually named tslpatchdata). Option folders inside
+  /// a namespaces.ini installer don't count on their own. Folders named
+  /// tslpatchdata come first.
+  late final List<String> installerDirs = () {
+    final dirs = <String>{};
+    final withOptions = <String>{};
     for (final f in files) {
-      final lower = f.path.toLowerCase();
-      final i = lower.indexOf('tslpatchdata/');
-      if (i >= 0 && (i == 0 || lower[i - 1] == '/')) return f.path.substring(0, i + 'tslpatchdata'.length);
+      final base = baseOf(f.path).toLowerCase();
+      if (base == 'changes.ini' || base == 'namespaces.ini') dirs.add(dirOf(f.path));
+      if (base == 'namespaces.ini') withOptions.add(dirOf(f.path));
     }
-    return files.any((f) => f.path.toLowerCase() == 'changes.ini') ? '' : null;
+    dirs.removeWhere((d) => withOptions.any((o) => o != d && (o.isEmpty || d.startsWith('$o/'))));
+    dirs.removeWhere((d) => d.toLowerCase().split('/').any((s) => s == '__macosx'));
+    int rank(String d) => d.toLowerCase().endsWith('tslpatchdata') ? 0 : 1;
+    return dirs.toList()..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : a.compareTo(b));
   }();
 
   /// True when the mod has files that can go into the game right now:

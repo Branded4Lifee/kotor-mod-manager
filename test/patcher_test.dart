@@ -304,4 +304,91 @@ Poisoned=7
     final result = await run(File('test/fixtures/axoli_changes.ini').readAsStringSync(), io);
     expect(result.log.where((l) => l.level == PatchLevel.error).single.text, contains('copy them in again'));
   });
+
+  test('TLK files: append with tokens, replace existing lines', () async {
+    final io = MemIO()
+      ..tlk = (Tlk()..append(TlkEntry('zero'))..append(TlkEntry('one'))..append(TlkEntry('two')))
+      ..mod['extra.tlk'] = (Tlk()..append(TlkEntry('added'))).write()
+      ..mod['fix.tlk'] = (Tlk()..append(TlkEntry('ONE fixed'))).write();
+    final r = await run('''
+[TLKList]
+AppendFile0=extra.tlk
+ReplaceFile0=fix.tlk
+[extra.tlk]
+StrRef3=0
+[fix.tlk]
+1=0
+[2DAList]
+Table0=appearance.2da
+[appearance.2da]
+ChangeRow0=c
+[c]
+RowIndex=0
+race=StrRef3
+''', io..baseFiles['appearance.2da'] = appearance().toBinary());
+    expect(r.failed, isFalse, reason: r.log.join('\n'));
+    expect(r.tlk!.entries.map((e) => e.text), ['zero', 'ONE fixed', 'two', 'added']);
+    expect(TwoDA.read(r.override['appearance.2da']!).get(0, 'race'), '3');
+  });
+
+  test('GFF: !FieldPath and field values go into tokens, !ReplaceFile and base copies', () async {
+    final base = GffStruct()
+      ..set('Tag', GffType.string, 'vanilla')
+      ..set('Cost', GffType.dword, 77)
+      ..set('List', GffType.list, <GffStruct>[GffStruct()]);
+    final io = MemIO()..baseFiles['thing.uti'] = Gff('UTI ', base).write();
+    final r = await run(r'''
+[GFFList]
+File0=thing.uti
+[thing.uti]
+2DAMEMORY1=Cost
+AddField0=newstruct
+AddField1=intostruct
+[newstruct]
+FieldType=Struct
+Path=List
+TypeId=3
+2DAMEMORY2=!FieldPath
+[intostruct]
+FieldType=DWORD
+Path=2DAMEMORY2
+Label=Copied
+Value=2DAMEMORY1
+''', io);
+    expect(r.failed, isFalse, reason: r.log.join('\n'));
+    final g = Gff.read(r.override['thing.uti']!).root;
+    expect(g['Tag'], 'vanilla');
+    final list = g['List'] as List<GffStruct>;
+    expect(list, hasLength(2));
+    expect(list[1]['Copied'], 77);
+
+    io.overrideFiles['thing.uti'] = r.override['thing.uti']!;
+    io.mod['thing.uti'] = Gff('UTI ', GffStruct()..set('Tag', GffType.string, 'mine')).write();
+    final fresh = await run('[GFFList]\nFile0=thing.uti\n[thing.uti]\n!ReplaceFile=1\nTag=patched\n', io);
+    final f = Gff.read(fresh.override['thing.uti']!).root;
+    expect(f['Tag'], 'patched');
+    expect(f['List'], isNull);
+  });
+
+  test('HACKList: hex offsets and sized values', () async {
+    final io = MemIO()..mod['s.ncs'] = Uint8List(8);
+    final r = await run('[HACKList]\nFile0=s.ncs\n[s.ncs]\n0x1=u8:255\n2=u32:0x01020304\n', io);
+    expect(r.override['s.ncs'], [0, 255, 1, 2, 3, 4, 0, 0]);
+  });
+
+  test('Required: a missing file is a warning, InstallList reads !SourceFolder', () async {
+    final io = MemIO()..mod['extra/a.tga'] = Uint8List(1);
+    final r = await run('''
+[Settings]
+Required=needed.2da
+[InstallList]
+install_folder0=Override
+[install_folder0]
+!SourceFolder=extra
+File0=a.tga
+''', io);
+    expect(r.failed, isFalse);
+    expect(r.log.any((l) => l.level == PatchLevel.warning && l.text.contains('needed.2da')), isTrue);
+    expect(r.override.keys, ['a.tga']);
+  });
 }

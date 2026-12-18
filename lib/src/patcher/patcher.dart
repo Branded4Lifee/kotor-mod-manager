@@ -17,7 +17,8 @@ abstract class PatchIO {
   /// load order, or null.
   Future<Uint8List?> inOverride(String name);
 
-  /// The game's untouched copy (only 2DAs are kept), or null.
+  /// The game's untouched copy of a base file (a 2DA, or any other file
+  /// read from the game's BIFs), or null.
   Future<Uint8List?> base(String name);
 
   /// A file from the mod's data folder (tslpatchdata or an option folder).
@@ -104,6 +105,15 @@ class Patcher {
       ('HACKList', _hackList),
       ('SSFList', _ssfList),
     ];
+    final required = ini['Settings']?['Required'] ?? '';
+    for (final need in required.split(',').map((r) => r.trim().toLowerCase()).where((r) => r.isNotEmpty)) {
+      if (await io.inOverride(need) == null) {
+        final why = ini['Settings']?['RequiredMsg'];
+        // Files put in override by hand aren't known to the app, so this
+        // is a warning rather than a stop.
+        warn('This mod expects $need in override (from another mod)${why == null || why.isEmpty ? '' : ': $why'}');
+      }
+    }
     for (final (name, step) in steps) {
       if (ini[name] == null) continue;
       try {
@@ -151,6 +161,27 @@ class Patcher {
     return m == null ? null : int.parse(m.group(1)!);
   }
 
+  /// The copy of [name] a patch starts from: this run's own output, then an
+  /// earlier mod's output in override, then the mod's copy, then the
+  /// game's base copy. With [fresh] the mod's copy comes first.
+  Future<Uint8List> _startingCopy(String name, {String? source, bool fresh = false}) async {
+    final fromMod = source ?? name;
+    if (fresh) {
+      final own = await io.modFile(fromMod);
+      if (own != null) return own;
+    }
+    return result.override[name] ??
+        await io.inOverride(name) ??
+        await io.modFile(fromMod) ??
+        await io.base(name) ??
+        (throw PatchError('$name isn\'t in override, the mod or the game\'s base files'));
+  }
+
+  /// Turns a value that may be a token (2DAMEMORY#, StrRef#) into text, but
+  /// leaves anything else as written.
+  String _maybeToken(String raw) =>
+      _memRe.hasMatch(raw.trim()) || _strRe.hasMatch(raw.trim()) ? value(raw.trim()) : raw;
+
   IniSection _section(String name) => ini[name] ?? (throw PatchError('Section [$name] is missing'));
 
   // ---- TLKList ----
@@ -164,6 +195,11 @@ class Patcher {
     final appendBytes = await io.modFile('append.tlk');
     final append = appendBytes == null ? null : Tlk.read(appendBytes);
     for (final e in list.entries) {
+      final k = e.key.toLowerCase();
+      if (k.startsWith('appendfile') || k.startsWith('replacefile') || k.startsWith('file')) {
+        await _tlkFile(e.value, replace: k.startsWith('replacefile'));
+        continue;
+      }
       final slot = _strRe.firstMatch(e.key);
       if (slot == null) {
         warn('TLKList: "${e.key}" isn\'t supported and was skipped');
@@ -180,18 +216,48 @@ class Patcher {
     info('Added ${strRefs.length} lines to dialog.tlk');
   }
 
+  /// A TLK file the mod ships, with a section of the same name. Appending:
+  /// `StrRef#=line` adds that line and keeps its number as a token.
+  /// Replacing: `dialogLine=line` overwrites a line already in dialog.tlk.
+  Future<void> _tlkFile(String file, {required bool replace}) async {
+    final bytes = await io.modFile(file.toLowerCase()) ?? (throw PatchError('$file is missing from the mod'));
+    final src = Tlk.read(bytes);
+    final tlk = await _dialog();
+    var count = 0;
+    for (final e in _section(file).entries) {
+      final index = int.tryParse(e.value.trim());
+      if (index == null || index < 0 || index >= src.entries.length) {
+        throw PatchError('$file: "${e.key}" points at line ${e.value}, which $file doesn\'t have');
+      }
+      final slot = _strRe.firstMatch(e.key.trim());
+      final target = int.tryParse(e.key.trim());
+      if (!replace && slot != null) {
+        strRefs[int.parse(slot.group(1)!)] = tlk.append(src.entries[index].copy());
+      } else if (target != null) {
+        if (target < 0 || target >= tlk.entries.length) throw PatchError('$file: dialog.tlk has no line $target');
+        tlk.entries[target] = src.entries[index].copy();
+      } else {
+        warn('$file: "${e.key}" isn\'t supported and was skipped');
+        continue;
+      }
+      count++;
+    }
+    info('${replace ? 'Replaced' : 'Added'} $count lines in dialog.tlk from $file');
+  }
+
   // ---- InstallList ----
 
   Future<void> _installList() async {
     for (final folder in ini['InstallList']!.entries) {
       final dest = folder.value.replaceAll('\\', '/').toLowerCase().replaceAll(RegExp(r'^/+|/+$'), '');
       final section = _section(folder.key);
+      final sourceFolder = (section['!SourceFolder'] ?? '').replaceAll('\\', '/').replaceAll(RegExp(r'^\.?/*|/+$'), '');
       for (final e in section.entries) {
         final key = e.key.toLowerCase();
         final replace = key.startsWith('replace');
         if (!replace && !key.startsWith('file')) continue;
         final name = e.value.toLowerCase();
-        final data = await io.modFile(name);
+        final data = await io.modFile(sourceFolder.isEmpty ? name : '$sourceFolder/$name') ?? await io.modFile(name);
         if (data == null) throw PatchError('$name is listed in InstallList but isn\'t in the mod');
         await _install(dest, name, data, replace: replace);
       }
@@ -229,7 +295,7 @@ class Patcher {
       result.modules[name] = data;
       info('Installed module $name');
     } else {
-      warn('$name goes to "$dest", which the app can\'t install to yet; skipped');
+      warn('$name goes to the game\'s "$dest" folder, which is inside the OBB on the phone and can\'t be changed; skipped');
     }
   }
 
@@ -401,6 +467,7 @@ class Patcher {
     'orientation': GffType.orientation,
     'struct': GffType.struct,
     'list': GffType.list,
+    'strref': GffType.strRef,
   };
 
   Future<void> _gffList() async {
@@ -413,17 +480,18 @@ class Patcher {
       final source = (section['!SourceFile'] ?? f.value).toLowerCase();
       Gff gff;
       Erf? archive;
-      if (dest == 'override') {
-        gff = _gffs[name] ??= Gff.read(result.override[name] ??
-            await io.inOverride(name) ??
-            await io.modFile(source) ??
-            (throw PatchError('$name isn\'t in override or the mod')));
+      final fresh = (section['!ReplaceFile'] ?? '0').trim() == '1';
+      if (dest == 'override' || dest.isEmpty) {
+        if (fresh) _gffs.remove(name);
+        gff = _gffs[name] ??= Gff.read(await _startingCopy(name, source: source, fresh: fresh));
       } else if (dest.startsWith('modules/') && !await _modHasArchive(dest.substring('modules/'.length))) {
         // A file inside one of the game's own modules. The module lives in
         // the OBB and isn't rebuilt; the patched copy goes to override,
         // which the game reads before its modules.
         final module = dest.substring('modules/'.length);
-        gff = _gffs[name] ??= Gff.read(result.override[name] ??
+        if (fresh) _gffs.remove(name);
+        gff = _gffs[name] ??= Gff.read((fresh ? await io.modFile(source) : null) ??
+            result.override[name] ??
             await io.inOverride(name) ??
             await io.baseModuleFile(module, name) ??
             await io.modFile(source) ??
@@ -444,8 +512,15 @@ class Patcher {
         if (k.startsWith('!')) continue;
         if (k.toLowerCase().startsWith('addfield')) {
           _addField(gff.root, _section(e.value), '');
-        } else if (_memSlot(k) != null) {
-          warn('$name: storing "$k" from a GFF isn\'t supported yet');
+        } else if (_memSlot(k) case final slot?) {
+          // Keeps a field's value (or, with !FieldPath, the path itself).
+          final path = e.value.trim();
+          if (path.toLowerCase() == '!fieldpath') {
+            warn('$name: "$k=!FieldPath" only works inside an AddField section; skipped');
+            continue;
+          }
+          final field = gff.root.resolve(_maybeToken(path)) ?? (throw PatchError('$name: field "$path" not found'));
+          memory[slot] = _fieldText(field);
         } else {
           _modifyField(gff.root, k, e.value, name);
         }
@@ -457,11 +532,17 @@ class Patcher {
     }
   }
 
+  static String _fieldText(GffField f) => switch (f.value) {
+        final LocString ls => '${ls.strRef}',
+        final List<double> v => v.join('|'),
+        final Object v => '$v',
+      };
+
   static final _locRe = RegExp(r'^(.*)\((strref|lang(\d+))\)$', caseSensitive: false);
 
   void _modifyField(GffStruct root, String path, String raw, String file) {
     final loc = _locRe.firstMatch(path);
-    final fieldPath = loc == null ? path : loc.group(1)!;
+    final fieldPath = _maybeToken(loc == null ? path : loc.group(1)!);
     final field = root.resolve(fieldPath) ?? (throw PatchError('$file: field "$fieldPath" not found'));
     final v = value(raw);
     if (loc != null) {
@@ -501,7 +582,7 @@ class Patcher {
   void _addField(GffStruct root, IniSection s, String basePath) {
     final typeName = (s['FieldType'] ?? '').toLowerCase();
     final type = _typeNames[typeName] ?? (throw PatchError('${s.name}: unknown FieldType "${s['FieldType']}"'));
-    var path = (s['Path'] ?? '').replaceAll('/', '\\');
+    var path = _maybeToken(s['Path'] ?? '').replaceAll('/', '\\');
     if (basePath.isNotEmpty) path = path.isEmpty ? basePath : '$basePath\\$path';
     final label = s['Label'] ?? '';
 
@@ -525,11 +606,13 @@ class Patcher {
       final st = GffStruct(rawId.toLowerCase() == 'listindex' ? parent.length : int.tryParse(value(rawId)) ?? 0);
       parent.add(st);
       final index = parent.length - 1;
+      childPath = path.isEmpty ? '$index' : '$path\\$index';
       for (final e in s.entries) {
         final slot = _memSlot(e.key);
-        if (slot != null && e.value.toLowerCase() == 'listindex') memory[slot] = '$index';
+        final what = e.value.trim().toLowerCase();
+        if (slot != null && what == 'listindex') memory[slot] = '$index';
+        if (slot != null && what == '!fieldpath') memory[slot] = childPath;
       }
-      childPath = path.isEmpty ? '$index' : '$path\\$index';
     } else {
       final st = parent as GffStruct;
       if (label.isEmpty) throw PatchError('${s.name}: Label is missing');
@@ -555,6 +638,10 @@ class Patcher {
         st.set(label, type, v);
       }
       childPath = path.isEmpty ? label : '$path\\$label';
+      for (final e in s.entries) {
+        final slot = _memSlot(e.key);
+        if (slot != null && e.value.trim().toLowerCase() == '!fieldpath') memory[slot] = childPath;
+      }
     }
 
     for (final e in s.entries) {
@@ -639,16 +726,31 @@ class Patcher {
       final k = f.key.toLowerCase();
       if (!k.startsWith('file') && !k.startsWith('replace')) continue;
       final name = f.value.toLowerCase();
-      final bytes = Uint8List.fromList(
-          result.override[name] ?? await io.inOverride(name) ?? await io.modFile(name) ?? (throw PatchError('$name isn\'t in override or the mod')));
+      final bytes = Uint8List.fromList(await _startingCopy(name));
       for (final e in _section(f.value).entries) {
-        final offset = int.tryParse(e.key);
-        final v = int.tryParse(value(e.value));
-        if (offset == null || v == null) continue;
-        if (offset < 0 || offset + 2 > bytes.length) throw PatchError('$name: offset $offset is past the end');
+        if (e.key.startsWith('!')) continue;
+        final rawOffset = e.key.trim().toLowerCase();
+        final offset = rawOffset.startsWith('0x') ? int.tryParse(rawOffset.substring(2), radix: 16) : int.tryParse(rawOffset);
+        if (offset == null) {
+          warn('$name: "${e.key}" isn\'t an offset; skipped');
+          continue;
+        }
+        // An optional size prefix (u8:, u16:, u32:); 16 bits otherwise.
+        var raw = e.value.trim();
+        var size = 2;
+        final sized = RegExp(r'^u(8|16|32):', caseSensitive: false).firstMatch(raw);
+        if (sized != null) {
+          size = int.parse(sized.group(1)!) ~/ 8;
+          raw = raw.substring(sized.end).trim();
+        }
+        final text = value(raw);
+        final v = text.toLowerCase().startsWith('0x') ? int.tryParse(text.substring(2), radix: 16) : int.tryParse(text);
+        if (v == null) throw PatchError('$name: "$raw" at offset ${e.key} isn\'t a number');
+        if (offset < 0 || offset + size > bytes.length) throw PatchError('$name: offset $offset is past the end');
         // Compiled scripts store numbers high byte first.
-        bytes[offset] = (v >> 8) & 0xff;
-        bytes[offset + 1] = v & 0xff;
+        for (var i = 0; i < size; i++) {
+          bytes[offset + i] = (v >> (8 * (size - 1 - i))) & 0xff;
+        }
       }
       result.override[name] = bytes;
       info('Patched $name');
@@ -670,8 +772,7 @@ class Patcher {
       final k = f.key.toLowerCase();
       if (!k.startsWith('file') && !k.startsWith('replace')) continue;
       final name = f.value.toLowerCase();
-      final ssf = Ssf.read(
-          result.override[name] ?? await io.inOverride(name) ?? await io.modFile(name) ?? (throw PatchError('$name isn\'t in override or the mod')));
+      final ssf = Ssf.read(await _startingCopy(name));
       for (final e in _section(f.value).entries) {
         if (e.key.startsWith('!')) continue;
         final slot = int.tryParse(e.key) ?? ssfSlots.indexOf(e.key.toLowerCase());

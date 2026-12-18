@@ -83,4 +83,20 @@ void main() {
     expect(runs.single.files, isEmpty);
     expect(a.installable, isTrue);
   });
+
+  test('several installer folders become options to pick from', () async {
+    final m = await addMod(store, 'multi', {
+      'Light Side/tslpatchdata/changes.ini': text('[2DAList]\nTable0=appearance.2da\n[appearance.2da]\nAddRow0=r\n[r]\nlabel=Light\n'),
+      'Dark Side/tslpatchdata/changes.ini': text('[2DAList]\nTable0=appearance.2da\n[appearance.2da]\nAddRow0=r\n[r]\nlabel=Dark\n'),
+    });
+    expect(m.installerDirs, ['Dark Side/tslpatchdata', 'Light Side/tslpatchdata']);
+    final runner = PatchRunner(store, 'kotor1');
+    final options = await runner.options(m);
+    expect(options.map((o) => o.name), ['Dark Side/tslpatchdata', 'Light Side/tslpatchdata']);
+    m.patchOption = options[1].id;
+    final runs = await runner.run(store.mods);
+    expect(runs.single.failed, isFalse);
+    final out = TwoDA.read(Uint8List.fromList(await File('${runner.modOutDir('multi')}/appearance.2da').readAsBytes()));
+    expect(out.get(1, 'label'), 'Light');
+  });
 }

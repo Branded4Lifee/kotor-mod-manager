@@ -66,7 +66,7 @@ class ModLayout {
     var hasPatcher = false;
     for (final f in files) {
       final lower = f.path.toLowerCase();
-      if (lower.endsWith('tslpatchdata/changes.ini') || lower == 'changes.ini') hasPatcher = true;
+      if (baseOf(lower) == 'changes.ini' || baseOf(lower) == 'namespaces.ini') hasPatcher = true;
       final dir = dirOf(f.path);
       if (isIgnoredDir(dir)) continue;
       final ext = extOf(f.path);

@@ -259,8 +259,46 @@ class BaseFiles {
     final spot = (m['modules'] as Map<String, dynamic>?)?[name.toLowerCase()] as Map<String, dynamic>?;
     if (spot == null) return null;
     await cached.parent.create(recursive: true);
-    await _fetch(FileSpot(spot['path'] as String, zipEntry: spot['zipEntry'] as String?), cached.path);
+    await _fetch(FileSpot(spot['path'] as String, zipEntry: spot['zipEntry'] as String?), '${cached.path}.part');
+    await File('${cached.path}.part').rename(cached.path);
     return cached.readAsBytes();
+  }
+
+  KeyFile? _key;
+  Map<ResKey, KeyEntry>? _keyIndex;
+  final _openBifs = <String, BifFile?>{};
+
+  /// The game's untouched copy of any base resource (a .utc, .uti, .ncs,
+  /// .dlg and so on) by file name, read from its BIF on demand. The BIF is
+  /// fetched from the game's files or OBB the first time and kept.
+  Future<Uint8List?> resource(String name) async {
+    final rk = ResKey.fromFileName(name.toLowerCase());
+    if (rk == null) return null;
+    final keyFile = File('$dir/chitin.key');
+    if (_keyIndex == null) {
+      if (!await keyFile.exists()) return null;
+      _key = KeyFile.read(await keyFile.readAsBytes());
+      _keyIndex = {for (final e in _key!.entries) e.key: e};
+    }
+    final entry = _keyIndex![rk];
+    if (entry == null || entry.bifIndex >= _key!.bifs.length) return null;
+    final bifName = _key!.bifs[entry.bifIndex].split('/').last.toLowerCase();
+    if (!_openBifs.containsKey(bifName)) _openBifs[bifName] = await _openBif(bifName);
+    return _openBifs[bifName]?.resource(entry.resIndex);
+  }
+
+  Future<BifFile?> _openBif(String bifName) async {
+    final m = jsonDecode(await _manifest.readAsString()) as Map<String, dynamic>;
+    final spot = (m['bifs'] as Map<String, dynamic>?)?[bifName] as Map<String, dynamic>?;
+    if (spot == null) return null;
+    final from = FileSpot(spot['path'] as String, zipEntry: spot['zipEntry'] as String?);
+    final cached = File('$dir/bif/${from.name}');
+    if (!await cached.exists()) {
+      await cached.parent.create(recursive: true);
+      await _fetch(from, '${cached.path}.part');
+      await File('${cached.path}.part').rename(cached.path);
+    }
+    return BifFile.read(await cached.readAsBytes(), compressed: from.name.endsWith('.bzf'));
   }
 
   Future<void> _fetch(FileSpot spot, String dest) async {
@@ -333,7 +371,7 @@ class BaseFiles {
         if (failed > 0) warnings.add('${spot.name}: $failed of ${entries.length} files couldn\'t be read. First problem: $firstProblem');
         await File(tmp).delete();
       }
-      await File('${work.path}/chitin.key').delete();
+      // chitin.key stays: other base files are read from the BIFs on demand.
     }
 
     // Loose tables and scripts (how the Android port may ship them). They
@@ -375,6 +413,10 @@ class BaseFiles {
       'source': info.source,
       'time': info.time.toIso8601String(),
       'warnings': info.warnings,
+      'bifs': {
+        for (final MapEntry(key: name, value: spot) in scan.bifs.entries)
+          name: {'path': spot.path, if (spot.zipEntry != null) 'zipEntry': spot.zipEntry},
+      },
       'modules': {
         for (final MapEntry(key: name, value: spot) in scan.modules.entries)
           name: {'path': spot.path, if (spot.zipEntry != null) 'zipEntry': spot.zipEntry},

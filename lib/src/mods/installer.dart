@@ -48,7 +48,7 @@ class Installer {
     final patched = <String, List<PatchedFile>>{};
     if (store.mods.any((m) => m.enabled && m.patcherDir != null)) {
       final base = BaseFiles(bridge, store.root, game, package);
-      final runner = PatchRunner(store, game.id, baseModule: base.moduleArchive);
+      final runner = PatchRunner(store, game.id, baseModule: base.moduleArchive, baseResource: base.resource);
       if (!await runner.haveBase) {
         result.problems.add('Installer mods need the game\'s base files. Open Base game files in the menu and copy them in first.');
       } else {
