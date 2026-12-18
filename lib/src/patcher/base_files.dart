@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import '../games.dart';
 import '../shizuku_bridge.dart';
+import 'formats/binary.dart';
 import 'formats/key_bif.dart';
 import 'formats/res_type.dart';
 import 'formats/tlk.dart';
@@ -44,7 +45,11 @@ class BaseScan {
 
 /// What's already copied into the app.
 class BaseInfo {
-  const BaseInfo({required this.twoDas, required this.tlkLines, required this.source, required this.time, this.scripts = 0});
+  const BaseInfo(
+      {required this.twoDas, required this.tlkLines, required this.source, required this.time, this.scripts = 0, this.warnings = const []});
+
+  /// Archives or files that couldn't be read during the copy.
+  final List<String> warnings;
 
   final int twoDas;
 
@@ -82,6 +87,7 @@ class BaseFiles {
       scripts: (m['scripts'] as int?) ?? 0,
       source: m['source'] as String,
       time: DateTime.parse(m['time'] as String),
+      warnings: [for (final w in (m['warnings'] as List?) ?? const []) '$w'],
     );
   }
 
@@ -130,7 +136,8 @@ class BaseFiles {
     }
     if (scan.key == null) scan.notes.add('No chitin.key found.');
     if (scan.dialogTlk == null) scan.notes.add('No dialog.tlk found.');
-    scan.notes.add('${scan.bifs.length} BIF files found.');
+    final packed = scan.bifs.values.where((s) => s.name.endsWith('.bzf')).length;
+    scan.notes.add('${scan.bifs.length} BIF files found${packed > 0 ? ' ($packed of them compressed .bzf files)' : ''}.');
     scan.notes.add('${scan.looseTables} loose 2DA tables and ${scan.looseScripts} loose scripts found.');
     if (scan.key != null) await _describeKey(scan);
     return scan;
@@ -206,6 +213,14 @@ class BaseFiles {
       scan.dialogTlk ??= spot;
     } else if (name.endsWith('.bif')) {
       scan.bifs.putIfAbsent(name, () => spot);
+    } else if (name.endsWith('.bzf')) {
+      // The mobile ports' compressed BIFs; chitin.key still names them .bif.
+      final bif = '${name.substring(0, name.length - 4)}.bif';
+      if (later) {
+        scan.bifs[bif] = spot;
+      } else {
+        scan.bifs.putIfAbsent(bif, () => spot);
+      }
     } else if (name.endsWith('.2da') || name.endsWith('.nss')) {
       // Skip anything in a save or override folder: those aren't base files.
       final path = (spot.zipEntry ?? spot.path).toLowerCase();
@@ -239,6 +254,7 @@ class BaseFiles {
 
     var count = 0;
     var scripts = 0;
+    final warnings = <String>[];
     final nssType = ResType.fromExtension('nss')!;
     if (key != null && scan.bifs.isNotEmpty) {
       progress('Reading chitin.key…');
@@ -258,17 +274,33 @@ class BaseFiles {
           progress('$bifName isn\'t on the phone; skipping ${entries.length} tables.');
           continue;
         }
-        progress('Reading $bifName…');
-        final tmp = '${work.path}/$bifName';
+        progress('Reading ${spot.name}…');
+        final tmp = '${work.path}/${spot.name}';
         await _fetch(spot, tmp);
-        final bif = BifFile.read(await File(tmp).readAsBytes());
-        for (final e in entries) {
-          final data = bif.resource(e.resIndex);
-          if (data == null) continue;
-          final isScript = e.key.type == nssType;
-          await File('${work.path}/${isScript ? 'nss' : '2da'}/${e.key.fileName.toLowerCase()}').writeAsBytes(data);
-          isScript ? scripts++ : count++;
+        var failed = 0;
+        String? firstProblem;
+        try {
+          final bif = BifFile.read(await File(tmp).readAsBytes(), compressed: spot.name.endsWith('.bzf'));
+          for (final e in entries) {
+            final isScript = e.key.type == nssType;
+            try {
+              final data = bif.resource(e.resIndex);
+              if (data == null) continue;
+              if (!isScript && !(data.length >= 3 && data[0] == 0x32 && data[1] == 0x44 && data[2] == 0x41)) {
+                throw FormatException2('${e.key.fileName} doesn\'t look like a 2DA table; it starts with ${hexHead(data)}');
+              }
+              await File('${work.path}/${isScript ? 'nss' : '2da'}/${e.key.fileName.toLowerCase()}').writeAsBytes(data);
+              isScript ? scripts++ : count++;
+            } on Exception catch (err) {
+              failed++;
+              firstProblem ??= '$err';
+            }
+          }
+        } on Exception catch (err) {
+          failed = entries.length;
+          firstProblem = '$err';
         }
+        if (failed > 0) warnings.add('${spot.name}: $failed of ${entries.length} files couldn\'t be read. First problem: $firstProblem');
         await File(tmp).delete();
       }
       await File('${work.path}/chitin.key').delete();
@@ -295,13 +327,24 @@ class BaseFiles {
       tlkLines = Tlk.read(Uint8List.fromList(await File('${work.path}/dialog.tlk').readAsBytes())).entries.length;
     }
 
-    final info = BaseInfo(twoDas: count, tlkLines: tlkLines, source: (key ?? scan.loose.values.first).toString(), time: DateTime.now(), scripts: scripts);
+    if (count == 0) {
+      await work.delete(recursive: true);
+      throw StateError(['No tables could be copied.', ...warnings].join('\n'));
+    }
+    final info = BaseInfo(
+        twoDas: count,
+        tlkLines: tlkLines,
+        source: (key ?? scan.loose.values.first).toString(),
+        time: DateTime.now(),
+        scripts: scripts,
+        warnings: warnings);
     await File('${work.path}/manifest.json').writeAsString(jsonEncode({
       'twoDas': info.twoDas,
       'tlkLines': info.tlkLines,
       'scripts': info.scripts,
       'source': info.source,
       'time': info.time.toIso8601String(),
+      'warnings': info.warnings,
     }));
     final old = Directory(dir);
     if (await old.exists()) await old.delete(recursive: true);

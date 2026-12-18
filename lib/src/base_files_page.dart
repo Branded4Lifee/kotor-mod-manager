@@ -104,6 +104,12 @@ class _BaseFilesPageState extends State<BaseFilesPage> {
               subtitle: info == null ? null : Text('From ${info.source}\n${info.time.toLocal()}'),
             ),
           ),
+          if (info != null)
+            for (final w in info.warnings)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(w, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ),
           if (_busy) ...[
             const LinearProgressIndicator(),
             if (_progress != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_progress!)),

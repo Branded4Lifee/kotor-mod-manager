@@ -157,3 +157,10 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 - Look for base files now also collects loose .2da and .nss files from the OBBs (patch OBB wins over main), and notes each zip's layout (top file types and top folders) plus what chitin.key lists and how many of its BIFs are on the phone.
 - Copy works when either BIFs are found or loose 2DA tables exist. Loose files go into base/<game>/2da and nss.
 - Next: read the layout notes from the device to learn where the 2DA tables really live if none are loose.
+
+## Base files from .bzf archives
+- The user's notes showed the main OBB holds 26 .bzf files (one per BIF in chitin.key) and no loose tables.
+- .bzf = a BIF with the same header and resource table, but each resource is an LZMA stream that runs up to the next resource's start. Table sizes are the unpacked sizes.
+- `formats/lzma.dart` is our own LZMA1 decoder (range coder, literals, matches, reps, end marker). Tested against Python's lzma output (test/fixtures/lzma).
+- `BifFile.read(bytes, compressed: true)` and `BifFile.unpack` try, in order: 5-byte properties header, properties plus 8-byte size, bare stream with lc3 lp0 pb2, then the same until the end marker. The first that gives exactly the listed size wins. The real layout on the device is still unconfirmed.
+- The scan maps data/x.bzf to x.bif. Copy checks each 2DA starts with "2DA" and keeps per-archive warnings in the manifest, shown on the Base game files page. If nothing copies, the error lists the first problem with a hex dump.
