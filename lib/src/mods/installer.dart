@@ -9,6 +9,7 @@ import '../shizuku_bridge.dart';
 import 'layout.dart';
 import 'menu_note.dart';
 import 'mod_store.dart';
+import 'module_convert.dart';
 import 'obb_mods.dart';
 import 'sync_plan.dart';
 
@@ -65,8 +66,19 @@ class Installer {
         }
       }
     }
-    final plan = SyncPlan.build(store.mods, installed, patched: patched);
     final files = filesDir(storageRoots.first, package);
+    // Earlier builds copied game areas in as .mod files, which the Android
+    // game doesn't read. Remove those, and put the area in again as .rim files.
+    for (final key in installed.keys.where(isModuleModKey).toList()) {
+      final rim = await bridge.stat('$files/${rimKeysOf(key).first}');
+      if (rim['exists'] == true) continue;
+      final old = await bridge.stat('$files/$key');
+      if (old['exists'] == true && (old['size'] as num).toInt() == installed[key]!.size) {
+        await bridge.delete('$files/$key');
+      }
+      installed[key] = installed[key]!.copyWith(sha1: SyncPlan.missing);
+    }
+    final plan = SyncPlan.build(store.mods, installed, patched: patched);
     // A bare name goes to override; `modules/x.mod`, `streammusic/y.wav`
     // and so on go to that folder under the game's files folder.
     String pathOf(String key) => key.contains('/') ? '$files/$key' : '$folder/$key';
@@ -111,6 +123,21 @@ class Installer {
     for (final name in fileDeletes) {
       await step('Removing $name', () async {
         final record = installed[name]!;
+        if (isModuleModKey(name)) {
+          for (final rimKey in rimKeysOf(name)) {
+            final path = '$files/$rimKey';
+            if ((await bridge.stat(path))['exists'] == true) await bridge.delete(path);
+            final backup = File(store.backupPath(game.id, rimKey));
+            if (await backup.exists()) {
+              await bridge.copyIn(path, backup.path);
+              await backup.delete();
+              result.restored++;
+            }
+          }
+          result.removed++;
+          installed.remove(name);
+          return;
+        }
         final path = pathOf(name);
         final stat = await bridge.stat(path);
         if (stat['exists'] == true) {
@@ -136,6 +163,34 @@ class Installer {
 
     for (final w in fileCopies) {
       await step('Copying ${w.name}', () async {
+        if (isModuleModKey(w.name)) {
+          // Installed as the two .rim files the game reads; see module_convert.dart.
+          final split = splitModule(await File(w.source ?? store.filePath(w.mod, w.file)).readAsBytes());
+          final temp = Directory('${store.root}/converted');
+          await temp.create(recursive: true);
+          var backedUp = installed[w.name]?.backedUp ?? false;
+          final keys = rimKeysOf(w.name);
+          final parts = [split.main, split.s];
+          for (var i = 0; i < keys.length; i++) {
+            final path = '$files/${keys[i]}';
+            if (installed[w.name] == null && (await bridge.stat(path))['exists'] == true) {
+              final backup = File(store.backupPath(game.id, keys[i]));
+              await backup.parent.create(recursive: true);
+              await bridge.copyOut(path, backup.path);
+              backedUp = true;
+            }
+            final tmp = File('${temp.path}/${keys[i].split('/').last}');
+            await tmp.writeAsBytes(parts[i], flush: true);
+            try {
+              await bridge.copyIn(path, tmp.path);
+            } finally {
+              await tmp.delete();
+            }
+          }
+          installed[w.name] = InstalledFile(modId: w.mod.id, sha1: w.file.sha1, size: w.file.size, backedUp: backedUp);
+          result.copied++;
+          return;
+        }
         final path = pathOf(w.name);
         var backedUp = installed[w.name]?.backedUp ?? false;
         if (installed[w.name] == null) {

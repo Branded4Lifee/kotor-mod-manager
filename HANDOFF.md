@@ -373,3 +373,8 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - The mod's `source/` folder (48 .nss) is the author's script source; the details page now calls these "Extra files" for installer mods and shows "What its installer does" from changes.ini (`lib/src/patcher/installer_summary.dart`).
 - `dan13_zhar.dlg` has `2DAMEMORY223=2DAMEMORY213`, but 223 is never set by `!FieldPath` (the only such line in the mod). A token with no field path on the left now just takes the right token's value and path-ness, with an info line.
 - With the user's zip (not in the repo), the whole changes.ini ran to the end with no warnings, using a fake dialog.tlk and the mod's own 2DA copies.
+
+### Game areas as .rim files (Dec 18)
+- The phone test proved `files/modules/end_m01aa_s.rim` wins over the OBB, but nothing shows the Android game reads PC-style `.mod` files. Jedi from the Start installed 18 `.mod` files and the user saw no change.
+- `lib/src/mods/module_convert.dart`: a `modules/<name>.mod` install key is written as `modules/<name>.rim` and `modules/<name>_s.rim` (every resource in both; area files first in the main one). Install records keep the `.mod` key; remove and check handle the two files. On Apply, `.mod` files from older builds are deleted and the area put in again as `.rim`.
+- Still unknown: whether the game reads `dialog.tlk` from override. If new dialog choices show wrong text, it likely needs the patch OBB (ask the user first: only music, sound, voice and tests are approved for OBB changes).

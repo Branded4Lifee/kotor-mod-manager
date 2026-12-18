@@ -5,6 +5,7 @@ import '../shizuku_bridge.dart';
 import 'installer.dart';
 import 'mod_store.dart';
 import 'layout.dart';
+import 'module_convert.dart';
 import 'obb_mods.dart';
 import 'sync_plan.dart';
 
@@ -66,6 +67,13 @@ class GameTools {
       int? size = onDisk[entry.key];
       if (isObbKey(entry.key)) {
         size = obbOk ? entry.value.size : null;
+      } else if (isModuleModKey(entry.key)) {
+        // Installed as two .rim files; both must be there.
+        var both = true;
+        for (final k in rimKeysOf(entry.key)) {
+          if ((await bridge.stat('$files/$k'))['exists'] != true) both = false;
+        }
+        size = both ? entry.value.size : null;
       } else if (entry.key.contains('/')) {
         final st = await bridge.stat('$files/${entry.key}');
         size = st['exists'] == true ? (st['size'] as num).toInt() : null;
