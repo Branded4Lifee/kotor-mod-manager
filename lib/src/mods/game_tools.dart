@@ -73,12 +73,15 @@ class GameTools {
       } else if (isObbKey(entry.key)) {
         size = obbOk ? entry.value.size : null;
       } else if (isModuleModKey(entry.key)) {
-        // Installed as two .rim files; both must be there.
-        var both = true;
-        for (final k in rimKeysOf(entry.key)) {
-          if ((await bridge.stat('$files/$k'))['exists'] != true) both = false;
+        // Installed as several files; all must be there.
+        final parts = ModuleFiles(store, game.id);
+        await parts.load();
+        final files = parts.of(entry.key);
+        var all = files != null;
+        for (final k in files ?? const <String>[]) {
+          if ((await bridge.stat('${filesDir(storageRoots.first, package)}/$k'))['exists'] != true) all = false;
         }
-        size = both ? entry.value.size : null;
+        size = all ? entry.value.size : null;
       } else if (entry.key.contains('/')) {
         final st = await bridge.stat('$files/${entry.key}');
         size = st['exists'] == true ? (st['size'] as num).toInt() : null;

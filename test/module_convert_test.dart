@@ -27,4 +27,16 @@ void main() {
     expect(s.find(ResKey.fromFileName('end_trask01.dlg')!)!.data, [1, 2]);
     expect(main.find(ResKey.fromFileName('end_m01aa.git')!)!.data, [4, 5, 6]);
   });
+
+  test('an area .mod splits into its own files and the _s.rim', () {
+    final erf = Erf(entries: [
+      ArchiveEntry(ResKey.fromFileName('end_trask01.dlg')!, Uint8List.fromList([1, 2])),
+      ArchiveEntry(ResKey.fromFileName('module.ifo')!, Uint8List.fromList([3])),
+      ArchiveEntry(ResKey.fromFileName('m01aa.git')!, Uint8List.fromList([4])),
+      ArchiveEntry(ResKey.fromFileName('m01aa.are')!, Uint8List.fromList([5])),
+    ]);
+    final p = moduleParts(erf.write());
+    expect(p.area.keys.toSet(), {'module.ifo', 'm01aa.git', 'm01aa.are'});
+    expect(Rim.read(p.rest).entries.single.key.fileName, 'end_trask01.dlg');
+  });
 }

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -5,6 +6,8 @@ import 'package:flutter/services.dart';
 import '../games.dart';
 import '../patcher/patch_runner.dart';
 import '../patcher/base_files.dart';
+import '../patcher/formats/erf.dart';
+import '../patcher/formats/res_type.dart';
 import '../shizuku_bridge.dart';
 import 'layout.dart';
 import 'menu_note.dart';
@@ -68,26 +71,35 @@ class Installer {
       }
     }
     final files = filesDir(storageRoots.first, package);
-    // Earlier builds put game areas, movies, lip-sync and dialog.tlk in the
-    // files folder, where the game doesn't use them. They go into the patch
-    // OBB now, so clear out the copies the app put there.
+    final parts = ModuleFiles(store, game.id);
+    await parts.load();
+    // Earlier builds put movies and lip-sync in the files folder, where the
+    // game doesn't use them; they go into the patch OBB now.
     for (final key in installed.keys.where(isObbKey).toList()) {
-      final paths = [
-        if (isModuleModKey(key)) ...[for (final k in rimKeysOf(key)) '$files/$k', '$files/$key'] else
-          key == 'dialog.tlk' ? '$folder/$key' : '$files/$key',
-      ];
-      for (final path in paths) {
-        final st = await bridge.stat(path);
-        if (st['exists'] != true) continue;
-        await bridge.delete(path);
-        final rel = path.substring(files.length + 1);
-        final backup = File(store.backupPath(game.id, rel.startsWith('${game.modFolder}/') ? key : rel));
-        if (await backup.exists()) {
-          await bridge.copyIn(path, backup.path);
-          await backup.delete();
-        }
+      final path = '$files/$key';
+      final st = await bridge.stat(path);
+      if (st['exists'] == true && (st['size'] as num).toInt() == installed[key]!.size) await bridge.delete(path);
+    }
+    // Game areas from earlier builds (as .mod, as a .rim pair, or in an OBB)
+    // go in again the current way.
+    for (final key in installed.keys.where(isModuleModKey).toList()) {
+      if (parts.of(key) != null) continue;
+      for (final p in ['$files/$key', for (final k in rimKeysOf(key)) '$files/$k']) {
+        if ((await bridge.stat(p))['exists'] == true) await bridge.delete(p);
+      }
+      installed[key] = installed[key]!.copyWith(sha1: SyncPlan.missing);
+    }
+    // The main OBB isn't changed any more; put back one an older build changed.
+    final mainObb = MainObbMods(bridge, store, game, package);
+    if (await mainObb.record() != null) {
+      try {
+        await mainObb.sync({}, (m) => onProgress(0, 1, m));
+      } on FileSystemException catch (e) {
+        result.problems.add('Main OBB: ${e.message}');
       }
     }
+    Set<String>? gameAreas;
+    Future<Set<String>> areas() async => gameAreas ??= await _gameAreas(package);
     final plan = SyncPlan.build(store.mods, installed, patched: patched);
     // A bare name goes to override; `modules/x.mod`, `streammusic/y.wav`
     // and so on go to that folder under the game's files folder.
@@ -98,10 +110,8 @@ class Installer {
     final fileDeletes = [for (final n in plan.deletes) if (!isObbKey(n)) n];
     final obbWanted = {for (final w in plan.wanted.values) if (isObbKey(w.name)) w.name: w};
     final obb = ObbMods(bridge, store, game, package);
-    final mainObb = MainObbMods(bridge, store, game, package);
     final obbRecord = await obb.record();
-    final mainRecord = await mainObb.record();
-    final obbStep = obbWanted.isNotEmpty || obbRecord != null || mainRecord != null || installed.keys.any(isObbKey);
+    final obbStep = obbWanted.isNotEmpty || obbRecord != null || installed.keys.any(isObbKey);
     final total = fileDeletes.length + fileCopies.length + (obbStep ? 1 : 0) + 1;
     var done = 0;
 
@@ -136,16 +146,17 @@ class Installer {
       await step('Removing $name', () async {
         final record = installed[name]!;
         if (isModuleModKey(name)) {
-          for (final rimKey in rimKeysOf(name)) {
-            final path = '$files/$rimKey';
+          for (final rel in parts.of(name) ?? const <String>[]) {
+            final path = '$files/$rel';
             if ((await bridge.stat(path))['exists'] == true) await bridge.delete(path);
-            final backup = File(store.backupPath(game.id, rimKey));
+            final backup = File(store.backupPath(game.id, rel));
             if (await backup.exists()) {
               await bridge.copyIn(path, backup.path);
               await backup.delete();
               result.restored++;
             }
           }
+          await parts.set(name, null);
           result.removed++;
           installed.remove(name);
           return;
@@ -176,29 +187,48 @@ class Installer {
     for (final w in fileCopies) {
       await step('Copying ${w.name}', () async {
         if (isModuleModKey(w.name)) {
-          // Installed as the two .rim files the game reads; see module_convert.dart.
-          final split = splitModule(await File(w.source ?? store.filePath(w.mod, w.file)).readAsBytes());
+          // See module_convert.dart for where each part of an area goes.
+          final split = moduleParts(await File(w.source ?? store.filePath(w.mod, w.file)).readAsBytes());
+          final base = w.name.substring('modules/'.length, w.name.length - '.mod'.length);
+          final isGameArea = (await areas()).contains(base);
+          final out = <String, Uint8List>{
+            'modules/${base}_s.rim': split.rest,
+            if (isGameArea) ...{
+              for (final e in split.area.entries)
+                if (e.key != 'module.ifo') '${game.modFolder}/${e.key}': e.value,
+            } else
+              'modules/$base.rim': Rim([
+                for (final e in split.area.entries) ArchiveEntry(ResKey.fromFileName(e.key)!, e.value),
+              ]).write(),
+          };
+          await bridge.mkdirs('$files/modules');
+          for (final old in parts.of(w.name) ?? const <String>[]) {
+            if (!out.containsKey(old) && (await bridge.stat('$files/$old'))['exists'] == true) {
+              await bridge.delete('$files/$old');
+            }
+          }
           final temp = Directory('${store.root}/converted');
           await temp.create(recursive: true);
           var backedUp = installed[w.name]?.backedUp ?? false;
-          final keys = rimKeysOf(w.name);
-          final parts = [split.main, split.s];
-          for (var i = 0; i < keys.length; i++) {
-            final path = '$files/${keys[i]}';
-            if (installed[w.name] == null && (await bridge.stat(path))['exists'] == true) {
-              final backup = File(store.backupPath(game.id, keys[i]));
+          for (final e in out.entries) {
+            final path = '$files/${e.key}';
+            final backup = File(store.backupPath(game.id, e.key));
+            if (!(parts.of(w.name) ?? const []).contains(e.key) &&
+                !await backup.exists() &&
+                (await bridge.stat(path))['exists'] == true) {
               await backup.parent.create(recursive: true);
               await bridge.copyOut(path, backup.path);
               backedUp = true;
             }
-            final tmp = File('${temp.path}/${keys[i].split('/').last}');
-            await tmp.writeAsBytes(parts[i], flush: true);
+            final tmp = File('${temp.path}/${e.key.split('/').last}');
+            await tmp.writeAsBytes(e.value, flush: true);
             try {
               await bridge.copyIn(path, tmp.path);
             } finally {
               await tmp.delete();
             }
           }
+          await parts.set(w.name, out.keys.toList());
           installed[w.name] = InstalledFile(modId: w.mod.id, sha1: w.file.sha1, size: w.file.size, backedUp: backedUp);
           result.copied++;
           return;
@@ -226,16 +256,9 @@ class Installer {
     }
 
     if (obbStep) {
-      await step('Updating the game\'s OBB files', () async {
+      await step('Updating the game\'s patch OBB', () async {
         ObbFile file(WantedFile w) => (source: w.source ?? store.filePath(w.mod, w.file), tag: '${w.mod.id}:${w.file.sha1}');
-        await obb.sync({
-          for (final w in obbWanted.values)
-            if (!isMainObbKey(w.name)) w.name: file(w),
-        }, (m) => onProgress(done, total, m));
-        await mainObb.sync({
-          for (final w in obbWanted.values)
-            if (isMainObbKey(w.name)) w.name: file(w),
-        }, (m) => onProgress(done, total, m));
+        await obb.sync({for (final w in obbWanted.values) w.name: file(w)}, (m) => onProgress(done, total, m));
         installed.removeWhere((name, _) => isObbKey(name));
         for (final w in obbWanted.values) {
           installed[w.name] = InstalledFile(modId: w.mod.id, sha1: w.file.sha1, size: w.file.size);
@@ -254,5 +277,58 @@ class Installer {
 
     onProgress(total, total, 'Done');
     return result;
+  }
+
+  /// Names of the game's own areas (`end_m01aa` for modules/end_m01aa.rim),
+  /// from the OBBs.
+  Future<Set<String>> _gameAreas(String package) async {
+    final out = <String>{};
+    final dir = obbDir(storageRoots.first, package);
+    for (final f in await bridge.list(dir)) {
+      if (f.isDir || !f.name.endsWith('.obb')) continue;
+      try {
+        for (final e in await bridge.zipList('$dir/${f.name}')) {
+          final n = e.name.toLowerCase();
+          if (n.startsWith('modules/') && n.endsWith('.rim') && !n.endsWith('_s.rim')) {
+            out.add(n.substring('modules/'.length, n.length - '.rim'.length));
+          }
+        }
+      } on Exception {
+        // An OBB that can't be read adds nothing.
+      }
+    }
+    return out;
+  }
+}
+
+/// The files (under the game's files folder) each installed game area was
+/// written as, so they can be removed and checked.
+class ModuleFiles {
+  ModuleFiles(this.store, this.gameId);
+
+  final ModStore store;
+  final String gameId;
+  Map<String, List<String>> _parts = {};
+
+  File get _file => File('${store.root}/installed/$gameId.parts.json');
+
+  Future<void> load() async {
+    if (!await _file.exists()) return;
+    _parts = {
+      for (final e in (jsonDecode(await _file.readAsString()) as Map<String, dynamic>).entries)
+        e.key: (e.value as List).cast<String>(),
+    };
+  }
+
+  List<String>? of(String key) => _parts[key];
+
+  Future<void> set(String key, List<String>? files) async {
+    if (files == null) {
+      _parts.remove(key);
+    } else {
+      _parts[key] = files;
+    }
+    await _file.parent.create(recursive: true);
+    await _file.writeAsString(jsonEncode(_parts));
   }
 }

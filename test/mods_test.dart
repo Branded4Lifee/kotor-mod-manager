@@ -143,9 +143,9 @@ void main() {
     expect(folderOfKey('modules/myarea.mod'), 'modules');
     expect(isObbKey('streammusic/mus_area.wav'), isTrue);
     expect(isObbKey('streamwaves/end_m01aa/end_trask01_0.wav'), isTrue);
-    expect(isObbKey('modules/myarea.mod'), isTrue);
+    expect(isObbKey('modules/myarea.mod'), isFalse);
     expect(isObbKey('movies/01a.bik'), isTrue);
-    expect(isObbKey('dialog.tlk'), isTrue);
+    expect(isObbKey('dialog.tlk'), isFalse);
     expect(isObbKey('k_hello.ncs'), isFalse);
     expect(isObbKey('k_area.2da'), isFalse);
   });

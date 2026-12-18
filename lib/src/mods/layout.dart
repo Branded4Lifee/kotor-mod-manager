@@ -80,19 +80,17 @@ const skippedReasons = <String, String>{
 /// Folders the Android game only reads from its OBB. Mod files for these go
 /// into the patch OBB (see obb_mods.dart). Phone tests showed the game
 /// ignores music, sound, voice and movies in its files folder, and plays
-/// music added to the patch OBB. Game areas in the files folder didn't take
-/// effect either (Jedi from the Start, Dec 18), so areas and lip-sync go to
-/// the patch OBB too.
-const obbFolders = {'streammusic', 'streamsounds', 'streamwaves', 'streamvoice', 'modules', 'movies', 'lips'};
+/// music added to the patch OBB. Lip-sync goes there too. Game areas go to
+/// the files folder and override (see module_convert.dart).
+const obbFolders = {'streammusic', 'streamsounds', 'streamwaves', 'streamvoice', 'movies', 'lips'};
 
-/// True for an install key that goes into the patch OBB. dialog.tlk does
-/// too: the game keeps its own at the top of its main OBB.
-bool isObbKey(String key) => obbFolders.contains(folderOfKey(key)) || key == 'dialog.tlk';
+/// True for an install key that goes into the patch OBB.
+bool isObbKey(String key) => obbFolders.contains(folderOfKey(key));
 
-/// True for an OBB key that goes into the main OBB rather than the patch
-/// OBB: the game loads areas only from its main OBB (Dec 18 area check),
-/// and keeps lip-sync and dialog.tlk only there.
-bool isMainObbKey(String key) => key == 'dialog.tlk' || const {'modules', 'lips'}.contains(folderOfKey(key));
+/// The main OBB isn't changed any more: the game downloads a fresh copy
+/// when it changes (Dec 18). Kept so a main OBB changed by an older build
+/// is put back.
+bool isMainObbKey(String key) => false;
 
 /// The game folder an install key goes to: `override` for a bare name.
 String folderOfKey(String key) {

@@ -498,6 +498,14 @@ class FolderTest {
       out.writeln('    copies: ${copies.isEmpty ? 'none' : copies.entries.map((c) => '${c.key} (${c.value.length} files)').join(', ')}');
       for (final e in now.entries) {
         final same = [for (final c in copies.entries) if (c.value[e.key] == e.value) c.key];
+        try {
+          await bridge.copyOut('$_files/${game.modFolder}/${e.key}', tmp.path);
+          final bytes = await tmp.readAsBytes();
+          await tmp.delete();
+          if (_hash(bytes) == e.value) same.add('the override copy');
+        } on Object {
+          if (await tmp.exists()) await tmp.delete();
+        }
         out.writeln('    ${e.key}: ${same.isEmpty ? 'matches no copy (changed while playing)' : 'matches ${same.join(' and ')}'}');
       }
     }

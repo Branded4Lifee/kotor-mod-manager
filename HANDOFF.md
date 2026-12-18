@@ -405,3 +405,9 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - File service: `writeAt` became `writeRange` (overwrite, never changes the size).
 - `splitModule` no longer duplicates: main `.rim` = module.ifo, .are, .git; `_s.rim` = the rest (matches the game's working copy in currentgame).
 - Assumes the game runs in English. Other languages' dialog files are unusable while mods are in.
+
+### Areas without the main OBB (Dec 18)
+- The same-size main OBB build still made the game download a fresh main OBB, so the game checks more than the size (likely the contents). The main OBB is no longer changed. `isMainObbKey` is always false; `MainObbMods.sync({})` runs on Apply only to put back a main OBB an older build changed.
+- A `modules/<name>.mod` key is installed (installer.dart, `moduleParts`) as: `files/modules/<name>_s.rim` (everything but the area files), and for a game area, its `.are` and `.git` into override (named after the area, and override comes before module files). module.ifo is shared by every area, so the game's own stays. A new area goes in whole as `<name>.rim` + `<name>_s.rim`. The written files per key are kept in `installed/<game>.parts.json` (`ModuleFiles`) for removal and Check installed files. Older installs of the same key are put in again this way.
+- dialog.tlk goes to override again (lines are also written into the files that use them). Lip-sync and movies go to the patch OBB with stream audio.
+- Untested on the phone: whether override beats the main OBB for `.are`/`.git`. The Area check in the folder report now also says when a loaded area file matches the override copy.

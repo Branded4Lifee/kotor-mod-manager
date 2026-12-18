@@ -2,10 +2,18 @@ import 'dart:typed_data';
 
 import '../patcher/formats/erf.dart';
 
-/// The Android game reads a game area from `modules/<name>.rim` and
-/// `modules/<name>_s.rim` (the phone test showed a `_s.rim` in the files
-/// folder wins over the OBB's copy), but there's no sign it reads PC-style
-/// `.mod` files. So a `.mod` is installed as those two `.rim` files.
+/// How a PC-style game area (`modules/<name>.mod`) gets into the Android
+/// game, from the Dec 18 phone tests:
+/// - `files/modules/<name>_s.rim` wins over the game's own copy (a test
+///   dialog line showed in game), so the area's scripts, dialogs and
+///   characters go there.
+/// - The area's own files (module.ifo, .are, .git) load only from the
+///   game's main OBB (area check), and the game downloads a fresh main OBB
+///   when that file changes. Files named after the area (.are, .git) go to
+///   override, which comes before the game's own files. module.ifo has the
+///   same name in every area, so it can't; the game's own stays.
+/// - A new area the game doesn't have goes in whole, as both `.rim` files in
+///   files/modules.
 
 /// True for an install key like `modules/danm13.mod`.
 bool isModuleModKey(String key) => key.startsWith('modules/') && key.endsWith('.mod') && !key.contains('/', 8);
@@ -27,4 +35,16 @@ List<String> rimKeysOf(String key) {
   final main = Rim([for (final e in erf.entries) if (areaTypes.contains(e.key.type)) ArchiveEntry(e.key, e.data)]);
   final s = Rim([for (final e in erf.entries) if (!areaTypes.contains(e.key.type)) ArchiveEntry(e.key, e.data)]);
   return (main: main.write(), s: s.write());
+}
+
+/// The parts of a `.mod` as they get installed: [area] holds the area's own
+/// files by file name (module.ifo, .are, .git), [rest] the `_s.rim` with
+/// everything else.
+({Map<String, Uint8List> area, Uint8List rest}) moduleParts(Uint8List modBytes) {
+  final erf = Erf.read(modBytes);
+  const areaTypes = {2014, 2012, 2023}; // ifo, are, git
+  return (
+    area: {for (final e in erf.entries) if (areaTypes.contains(e.key.type)) e.key.fileName: e.data},
+    rest: Rim([for (final e in erf.entries) if (!areaTypes.contains(e.key.type)) ArchiveEntry(e.key, e.data)]).write(),
+  );
 }
