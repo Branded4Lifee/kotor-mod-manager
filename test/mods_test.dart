@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotor_mod_manager/src/mods/layout.dart';
 import 'package:kotor_mod_manager/src/mods/mod.dart';
+import 'package:kotor_mod_manager/src/mods/profile.dart';
 import 'package:kotor_mod_manager/src/mods/sync_plan.dart';
 
 ModFile f(String path, [String sha = 'a']) => ModFile(path, 10, sha);
@@ -60,7 +61,10 @@ void main() {
     final plan = SyncPlan.build([a, b], installed);
     expect(plan.copies.map((w) => '${w.name}:${w.mod.id}'), ['x.tga:b']);
     expect(plan.deletes, ['old.tga']);
-    expect(plan.conflicts, {'x.tga': ['a', 'b']});
+    expect(plan.conflicts.map((k, v) => MapEntry(k, [for (final m in v) m.id])), {'x.tga': ['a', 'b']});
+    expect(plan.lostBy(a).map((k, v) => MapEntry(k, v.id)), {'x.tga': 'b'});
+    expect(plan.wonBy(b).keys, ['x.tga']);
+    expect(plan.lostBy(b), isEmpty);
   });
 
   test('disabled mods are removed and nothing changes when up to date', () {
@@ -78,5 +82,31 @@ void main() {
     expect(back.roots, ['Option A']);
     expect(back.enabled, isTrue);
     expect(back.files.length, 2);
+  });
+
+  test('a missing file is copied again and keeps its backup', () {
+    final a = mod('a', [f('Override/x.tga', '1')]);
+    final installed = {'x.tga': const InstalledFile(modId: 'a', sha1: SyncPlan.missing, size: 10, backedUp: true)};
+    final plan = SyncPlan.build([a], installed);
+    expect(plan.copies.single.name, 'x.tga');
+  });
+
+  test('profiles restore order, switches and options', () {
+    final a = mod('a', [f('Override/x.tga')]);
+    final b = mod('b', [f('A/y.tga', '1'), f('B/y.tga', '2')]);
+    b.roots = ['B'];
+    final mods = [a, b];
+    final p = Profile.fromJson(Profile.capture('Main', mods).toJson());
+    final c = mod('c', [f('Override/z.tga')]);
+    mods
+      ..clear()
+      ..addAll([c, b, a]);
+    a.enabled = false;
+    b.roots = ['A'];
+    p.applyTo(mods);
+    expect(mods.map((m) => m.id), ['a', 'b', 'c']);
+    expect(a.enabled, isTrue);
+    expect(b.roots, ['B']);
+    expect(c.enabled, isFalse);
   });
 }

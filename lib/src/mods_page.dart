@@ -4,11 +4,15 @@ import 'package:flutter/services.dart';
 import 'access_test_page.dart';
 import 'games.dart';
 import 'mod_details_page.dart';
+import 'conflicts_page.dart';
+import 'mods/game_tools.dart';
 import 'mods/installer.dart';
 import 'mods/layout.dart';
 import 'mods/mod.dart';
 import 'mods/mod_store.dart';
 import 'mods/sync_plan.dart';
+import 'profiles_page.dart';
+import 'save_backups_page.dart';
 import 'shizuku_bridge.dart';
 
 /// Main screen: the mod list in load order, and the button that makes the
@@ -235,6 +239,7 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
       builder: (_) => ModDetailsPage(
         mod: mod,
         installed: _installed,
+        plan: () => _plan,
         onChanged: () async {
           await _store?.save();
           await _replan();
@@ -242,6 +247,57 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
       ),
     ));
     await _replan();
+  }
+
+  Future<void> _reorder(int oldIndex, int newIndex) async {
+    await _store?.reorder(oldIndex, newIndex);
+    await _replan();
+  }
+
+  /// Checks that Shizuku and the game are ready and returns the tools.
+  Future<GameTools?> _tools() async {
+    final store = _store;
+    final package = _package;
+    if (store == null) return null;
+    if (package == null) {
+      _snack('${_game.title} isn\'t installed.');
+      return null;
+    }
+    if (!await _ensureShizuku()) return null;
+    return GameTools(_bridge, store, _game, package);
+  }
+
+  Future<void> _check() => _run('Checking the override folder…', (store) async {
+        final tools = await _tools();
+        if (tools == null) return;
+        final r = await tools.check();
+        if (!mounted) return;
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Installed files'),
+            content: SingleChildScrollView(
+              child: Text([
+                '${r.ok} files are as the app left them.',
+                if (r.missing.isNotEmpty)
+                  '${r.missing.length} are missing, maybe after a game update. Tap Apply to put them back: '
+                      '${r.missing.take(10).join(', ')}${r.missing.length > 10 ? '…' : ''}',
+                if (r.changed.isNotEmpty)
+                  '${r.changed.length} were changed outside the app and are left alone: '
+                      '${r.changed.take(10).join(', ')}${r.changed.length > 10 ? '…' : ''}',
+                if (r.other > 0) '${r.other} other files in override weren\'t put there by the app.',
+              ].join('\n\n')),
+            ),
+            actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
+          ),
+        );
+      });
+
+  void _openPage(Widget page) {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page)).then((_) async {
+      await _refreshStatus();
+      await _replan();
+    });
   }
 
   void _snack(String text) {
@@ -253,97 +309,126 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final mods = _store?.mods ?? const <Mod>[];
     final plan = _plan;
+    final store = _store;
     return Scaffold(
       appBar: AppBar(
         title: const Text('KOTOR Mod Manager'),
         actions: [
           PopupMenuButton<String>(
-            enabled: !_busy,
+            enabled: !_busy && store != null,
             onSelected: (v) {
               switch (v) {
+                case 'profiles':
+                  _openPage(ProfilesPage(store: store!));
+                case 'conflicts':
+                  if (plan != null) _openPage(ConflictsPage(plan: plan));
+                case 'check':
+                  _check();
+                case 'saves':
+                  _openPage(SaveBackupsPage(store: store!, game: _game, tools: _tools));
                 case 'test':
-                  Navigator.of(context)
-                      .push(MaterialPageRoute<void>(builder: (_) => const AccessTestPage()))
-                      .then((_) => _refreshStatus());
+                  _openPage(const AccessTestPage());
                 case 'removeAll':
                   _uninstallAll();
               }
             },
             itemBuilder: (_) => [
-              const PopupMenuItem(value: 'test', child: Text('Access test')),
+              const PopupMenuItem(value: 'profiles', child: Text('Profiles')),
+              if (plan != null && plan.conflicts.isNotEmpty)
+                const PopupMenuItem(value: 'conflicts', child: Text('Conflicts')),
+              const PopupMenuItem(value: 'saves', child: Text('Save backups')),
+              if (_installed.isNotEmpty)
+                const PopupMenuItem(value: 'check', child: Text('Check installed files')),
               if (_installed.isNotEmpty)
                 const PopupMenuItem(value: 'removeAll', child: Text('Remove all mods from the game')),
+              const PopupMenuItem(value: 'test', child: Text('Access test')),
             ],
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _busy || _store == null ? null : _import,
+        onPressed: _busy || store == null ? null : _import,
         icon: const Icon(Icons.add),
         label: const Text('Import mod'),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
-        children: [
-          if (_error != null) _Notice(text: _error!, color: Colors.red),
-          _GameCard(
-            game: _game,
-            version: _gameVersion,
-            status: _status,
-            onOpenTest: () => Navigator.of(context)
-                .push(MaterialPageRoute<void>(builder: (_) => const AccessTestPage()))
-                .then((_) => _refreshStatus()),
+      body: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                if (_error != null) _Notice(text: _error!, color: Colors.red),
+                _GameCard(
+                  game: _game,
+                  version: _gameVersion,
+                  status: _status,
+                  onOpenTest: () => _openPage(const AccessTestPage()),
+                ),
+                if (_busy)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        LinearProgressIndicator(value: _progress),
+                        if (_progressText != null)
+                          Padding(padding: const EdgeInsets.only(top: 6), child: Text(_progressText!)),
+                      ],
+                    ),
+                  )
+                else if (plan != null)
+                  _PlanCard(
+                    plan: plan,
+                    installedCount: _installed.length,
+                    canApply: _package != null,
+                    onApply: _apply,
+                    onConflicts: () => _openPage(ConflictsPage(plan: plan)),
+                  ),
+                if (_lastResult != null && !_busy) _ResultCard(result: _lastResult!),
+                const SizedBox(height: 8),
+                if (mods.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'No mods yet. Tap Import mod and pick a .zip, .7z or .rar you downloaded.',
+                      textAlign: TextAlign.center,
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Text(
+                      'Load order: drag the handles to reorder. When two mods have the same file, '
+                      'the one lower in the list wins.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+              ]),
+            ),
           ),
-          if (_busy)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  LinearProgressIndicator(value: _progress),
-                  if (_progressText != null)
-                    Padding(padding: const EdgeInsets.only(top: 6), child: Text(_progressText!)),
-                ],
-              ),
-            )
-          else if (plan != null)
-            _PlanCard(
-              plan: plan,
-              installedCount: _installed.length,
-              canApply: _package != null,
-              onApply: _apply,
-            ),
-          if (_lastResult != null && !_busy) _ResultCard(result: _lastResult!),
-          const SizedBox(height: 8),
-          if (mods.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                'No mods yet. Tap Import mod and pick a .zip, .7z or .rar you downloaded.',
-                textAlign: TextAlign.center,
-              ),
-            )
-          else ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
-              child: Text(
-                'Load order: when two mods have the same file, the one lower in the list wins.',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-            for (var i = 0; i < mods.length; i++)
-              _ModTile(
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 96),
+            sliver: SliverReorderableList(
+              itemCount: mods.length,
+              onReorderItem: (from, to) {
+                if (!_busy) _reorder(from, to);
+              },
+              itemBuilder: (context, i) => _ModTile(
+                key: ValueKey(mods[i].id),
+                index: i,
                 mod: mods[i],
                 busy: _busy,
                 first: i == 0,
                 last: i == mods.length - 1,
+                lost: plan?.lostBy(mods[i]).length ?? 0,
                 onToggle: (on) => _toggle(mods[i], on),
                 onOpen: () => _openDetails(mods[i]),
                 onUp: () => _move(mods[i], -1),
                 onDown: () => _move(mods[i], 1),
                 onDelete: () => _remove(mods[i]),
               ),
-          ],
+            ),
+          ),
         ],
       ),
     );
@@ -404,12 +489,19 @@ class _GameCard extends StatelessWidget {
 }
 
 class _PlanCard extends StatelessWidget {
-  const _PlanCard({required this.plan, required this.installedCount, required this.canApply, required this.onApply});
+  const _PlanCard({
+    required this.plan,
+    required this.installedCount,
+    required this.canApply,
+    required this.onApply,
+    required this.onConflicts,
+  });
 
   final SyncPlan plan;
   final int installedCount;
   final bool canApply;
   final VoidCallback onApply;
+  final VoidCallback onConflicts;
 
   @override
   Widget build(BuildContext context) {
@@ -430,12 +522,10 @@ class _PlanCard extends StatelessWidget {
           children: [
             Text(text),
             if (conflicts > 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  '$conflicts files are in more than one enabled mod. Open a mod to see which.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+              TextButton.icon(
+                onPressed: onConflicts,
+                icon: const Icon(Icons.call_split, size: 18),
+                label: Text('$conflicts files are in more than one mod'),
               ),
             if (!plan.isEmpty)
               Padding(
@@ -481,6 +571,9 @@ class _ResultCard extends StatelessWidget {
 
 class _ModTile extends StatelessWidget {
   const _ModTile({
+    super.key,
+    required this.index,
+    required this.lost,
     required this.mod,
     required this.busy,
     required this.first,
@@ -492,6 +585,10 @@ class _ModTile extends StatelessWidget {
     required this.onDelete,
   });
 
+  final int index;
+
+  /// How many of this mod's files a later mod replaces.
+  final int lost;
   final Mod mod;
   final bool busy;
   final bool first;
@@ -508,6 +605,7 @@ class _ModTile extends StatelessWidget {
       ModKind.loose when mod.roots.isEmpty => 'Has options: tap to choose',
       ModKind.loose => [
           '${mod.installFiles.length} files',
+          if (mod.enabled && lost > 0) '$lost replaced by mods below',
           if (layout.hasPatcher) 'also has an installer',
         ].join(' · '),
       ModKind.patcher => 'Installer mod: not supported yet',
@@ -526,7 +624,10 @@ class _ModTile extends StatelessWidget {
         ),
         title: Text(mod.name, maxLines: 2, overflow: TextOverflow.ellipsis),
         subtitle: Text(_subtitle),
-        trailing: PopupMenuButton<String>(
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PopupMenuButton<String>(
           enabled: !busy,
           onSelected: (v) => switch (v) {
             'up' => onUp(),
@@ -539,6 +640,13 @@ class _ModTile extends StatelessWidget {
             if (!last) const PopupMenuItem(value: 'down', child: Text('Move down')),
             const PopupMenuItem(value: 'details', child: Text('Details')),
             const PopupMenuItem(value: 'delete', child: Text('Delete')),
+          ],
+            ),
+            if (!busy)
+              ReorderableDragStartListener(
+                index: index,
+                child: const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.drag_handle)),
+              ),
           ],
         ),
       ),

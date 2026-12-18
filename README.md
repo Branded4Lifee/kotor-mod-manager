@@ -2,7 +2,7 @@
 
 An on-device mod manager for the Aspyr Android ports of *Star Wars: Knights of the Old Republic* (KOTOR 1) and *The Sith Lords* (KOTOR 2). The goal is to install, order and remove PC mods, including TSLPatcher installers, straight from the phone.
 
-**Current stage: 2, loose-file mods for KOTOR 1.** Import a downloaded `.zip`, `.7z` or `.rar` (RAR 4), turn mods on or off, set the load order and apply. Installer mods (TSLPatcher/HoloPatcher) and KOTOR 2 come in later stages. Needs Android 8 or later.
+**Current stage: 3, loose-file mods for KOTOR 1 with load order, conflicts, profiles and save backups.** Import a downloaded `.zip`, `.7z` or `.rar` (RAR 4), turn mods on or off, drag to set the load order and apply. Installer mods (TSLPatcher/HoloPatcher) and KOTOR 2 come in later stages. Needs Android 8 or later.
 
 ## Install the test build
 
@@ -27,10 +27,16 @@ Shizuku stops when the phone restarts. Start it again from the Shizuku app befor
 1. Download a mod on your phone. Loose-file mods (ones whose readme says to copy files into `Override`) work now.
 2. Tap **Import mod** and pick the archive. The app unpacks it into its own storage.
 3. If the mod has options (folders with the same file names), open it and tick the folders you want.
-4. Turn mods on or off and use **Move up** / **Move down** to set the load order. When two mods have the same file, the one lower in the list wins.
+4. Turn mods on or off and drag the handles to set the load order. When two mods have the same file, the one lower in the list wins. **Conflicts** in the menu lists every shared file and its winner; each mod's page shows its own.
 5. Tap **Apply to game**. The app copies only what changed into `override`.
 
 To uninstall, turn a mod off (or delete it) and tap **Apply to game** again. The app only removes files it put there. If a file with the same name was already in `override`, it saves a copy before replacing it and puts it back when the mod is removed. **Remove all mods from the game** in the menu turns everything off in one go.
+
+### More in the menu
+
+- **Profiles:** save the current setup (mods on, order, options) under a name and switch back to it later. Switching changes the list; tap **Apply to game** to install it.
+- **Save backups:** copy the game's `saves` folder into the app, and restore it later. Backups are lost if you uninstall the app.
+- **Check installed files:** finds mod files that went missing (for example after a game update) so the next apply puts them back, and files changed outside the app, which it leaves alone.
 
 ### Test mod
 

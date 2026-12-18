@@ -8,10 +8,19 @@ import 'mods/sync_plan.dart';
 /// Shows what's in a mod and lets the user pick which folders to install
 /// when the mod has options.
 class ModDetailsPage extends StatefulWidget {
-  const ModDetailsPage({super.key, required this.mod, required this.installed, required this.onChanged});
+  const ModDetailsPage({
+    super.key,
+    required this.mod,
+    required this.installed,
+    required this.plan,
+    required this.onChanged,
+  });
 
   final Mod mod;
   final Map<String, InstalledFile> installed;
+
+  /// The current plan, read again after each change.
+  final SyncPlan? Function() plan;
   final Future<void> Function() onChanged;
 
   @override
@@ -57,6 +66,9 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
     final files = mod.installFiles.entries.toList()..sort((a, b) => a.key.compareTo(b.key));
     final installedHere = widget.installed.values.where((f) => f.modId == mod.id).length;
     final small = Theme.of(context).textTheme.bodySmall;
+    final plan = widget.plan();
+    final lost = mod.enabled ? plan?.lostBy(mod) ?? const {} : const <String, Mod>{};
+    final won = mod.enabled ? plan?.wonBy(mod) ?? const {} : const <String, List<Mod>>{};
     return Scaffold(
       appBar: AppBar(
         title: Text(mod.name, overflow: TextOverflow.ellipsis),
@@ -103,6 +115,24 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
                 title: Text(root.isEmpty ? '(top level)' : root),
                 subtitle: Text('${mod.layout.installFilesFrom(mod.files, [root]).length} files'
                     '${layout.collisions.values.any((d) => d.contains(root)) ? ' · overlaps another folder' : ''}'),
+              ),
+          ],
+          if (lost.isNotEmpty || won.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text('Conflicts', style: Theme.of(context).textTheme.titleMedium),
+            for (final e in lost.entries)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.arrow_downward, size: 18),
+                title: Text(e.key),
+                subtitle: Text('Replaced by ${e.value.name}, which is lower in the list'),
+              ),
+            for (final e in won.entries)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.arrow_upward, size: 18),
+                title: Text(e.key),
+                subtitle: Text('Replaces ${e.value.map((m) => m.name).join(', ')}'),
               ),
           ],
           const SizedBox(height: 16),

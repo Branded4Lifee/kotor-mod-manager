@@ -52,12 +52,12 @@ class SyncPlan {
   /// enabled mods have a file with the same name, the later mod wins.
   factory SyncPlan.build(List<Mod> mods, Map<String, InstalledFile> installed) {
     final wanted = <String, WantedFile>{};
-    final providers = <String, List<String>>{};
+    final providers = <String, List<Mod>>{};
     for (final mod in mods) {
       if (!mod.enabled || !mod.installable) continue;
       mod.installFiles.forEach((name, file) {
         wanted[name] = WantedFile(name, mod, file);
-        providers.putIfAbsent(name, () => []).add(mod.name);
+        providers.putIfAbsent(name, () => []).add(mod);
       });
     }
     final copies = <WantedFile>[
@@ -83,9 +83,25 @@ class SyncPlan {
   /// Files the app installed earlier that no enabled mod provides any more.
   final List<String> deletes;
 
-  /// File names that more than one enabled mod provides, with the mods'
-  /// names in load order. The last one wins.
-  final Map<String, List<String>> conflicts;
+  /// File names that more than one enabled mod provides, with those mods in
+  /// load order. The last one wins.
+  final Map<String, List<Mod>> conflicts;
+
+  /// Files from [mod] that a later mod replaces, with the winning mod.
+  Map<String, Mod> lostBy(Mod mod) => {
+        for (final e in conflicts.entries)
+          if (e.value.any((m) => m.id == mod.id) && e.value.last.id != mod.id) e.key: e.value.last,
+      };
+
+  /// Files where [mod] wins over earlier mods, with the mods it beats.
+  Map<String, List<Mod>> wonBy(Mod mod) => {
+        for (final e in conflicts.entries)
+          if (e.value.last.id == mod.id) e.key: e.value.sublist(0, e.value.length - 1),
+      };
 
   bool get isEmpty => copies.isEmpty && deletes.isEmpty;
+
+  /// Install records whose file went missing from the game are marked with
+  /// this hash so the next apply copies them again.
+  static const missing = '';
 }

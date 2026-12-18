@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'mod.dart';
+import 'profile.dart';
 import 'sync_plan.dart';
 
 /// Keeps the mod list, the extracted mods and the install records in the
@@ -12,14 +13,21 @@ import 'sync_plan.dart';
 /// <app files>/mods/<id>/files/...         extracted archive
 /// <app files>/installed/<game>.json       files the app put in the game
 /// <app files>/backups/<game>/<name>       game files the app replaced
+/// <app files>/profiles.json               saved mod setups
+/// <app files>/save-backups/<game>/<stamp>/ copies of the game's saves
 /// ```
 class ModStore {
   ModStore(this.root);
 
   final String root;
   final mods = <Mod>[];
+  final profiles = <Profile>[];
 
   File get _index => File('$root/mods.json');
+
+  File get _profiles => File('$root/profiles.json');
+
+  String saveBackupsDir(String gameId) => '$root/save-backups/$gameId';
 
   String modDir(String id) => '$root/mods/$id';
 
@@ -31,11 +39,50 @@ class ModStore {
 
   Future<void> load() async {
     mods.clear();
-    if (!await _index.exists()) return;
-    final json = jsonDecode(await _index.readAsString()) as Map<String, dynamic>;
-    mods.addAll([
-      for (final m in (json['mods'] as List).cast<Map<String, dynamic>>()) Mod.fromJson(m),
-    ]);
+    profiles.clear();
+    if (await _index.exists()) {
+      final json = jsonDecode(await _index.readAsString()) as Map<String, dynamic>;
+      mods.addAll([
+        for (final m in (json['mods'] as List).cast<Map<String, dynamic>>()) Mod.fromJson(m),
+      ]);
+    }
+    if (await _profiles.exists()) {
+      final json = jsonDecode(await _profiles.readAsString()) as Map<String, dynamic>;
+      profiles.addAll([
+        for (final p in (json['profiles'] as List).cast<Map<String, dynamic>>()) Profile.fromJson(p),
+      ]);
+    }
+  }
+
+  Future<void> saveProfiles() => _writeJson(_profiles, {
+        'version': 1,
+        'profiles': [for (final p in profiles) p.toJson()],
+      });
+
+  /// Saves the current setup under [name], replacing a profile of that name.
+  Future<void> saveProfile(String name) async {
+    profiles
+      ..removeWhere((p) => p.name == name)
+      ..add(Profile.capture(name, mods))
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    await saveProfiles();
+  }
+
+  Future<void> useProfile(Profile profile) async {
+    profile.applyTo(mods);
+    await save();
+  }
+
+  Future<void> deleteProfile(Profile profile) async {
+    profiles.remove(profile);
+    await saveProfiles();
+  }
+
+  /// Moves the mod at [oldIndex] so it ends up at [newIndex].
+  Future<void> reorder(int oldIndex, int newIndex) async {
+    if (oldIndex == newIndex || newIndex < 0 || newIndex >= mods.length) return;
+    mods.insert(newIndex, mods.removeAt(oldIndex));
+    await save();
   }
 
   Future<void> save() => _writeJson(_index, {

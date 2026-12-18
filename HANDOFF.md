@@ -4,8 +4,8 @@ Read this first when picking up the work. Keep it current: update it in the same
 
 ## Status (2026-12-18)
 
-- **Stage 2, loose-file manager for KOTOR 1: written 2026-12-18, needs a run on the phone.** Import .zip/.7z/.rar, enable, order, apply, uninstall with backups of replaced files. 13 unit tests pass and `flutter analyze` is clean locally.
-- **Next on the phone:** import `test-mods/kmm-test-magenta-clothes.zip` (12 Basic Clothing TGAs, `p{f,m}bb{s,m,l}{01,02}`, 512x512 24-bit), apply, and check in game that it loads. Key unknown: whether the game reads files that the shell user (Shizuku) wrote into `override`.
+- **Stage 3, load order, conflicts and backups: written 2026-12-18, needs a run on the phone.** Drag to reorder, conflicts page and per-mod conflicts, profiles, save backups and restore, check installed files. 15 unit tests pass and `flutter analyze` is clean locally.
+- **Stage 2 confirmed on the phone (2026-12-18):** the test mod `test-mods/kmm-test-magenta-clothes.zip` (12 Basic Clothing TGAs, `p{f,m}bb{s,m,l}{01,02}`) loaded in KOTOR 1. So the game reads files that Shizuku's shell user writes into `override`, and TGA in override beats the packed textures on the mobile port.
 - User only has KOTOR 1. KOTOR 2 work (stage 5) can't be tested on their phone.
 - Stage 1, access test: done. The repo is public so GitHub Actions builds are free. Build setup matches the Flutter 3.50 template: Gradle 9.5, AGP 9.3.1, Kotlin 2.4.20, Java 17.
 - The APK is built by GitHub Actions on every push to `main` and published as the **Latest test build** prerelease.
@@ -53,6 +53,13 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 - `ModLayout` (pure Dart, tested) finds *roots*: archive folders that directly hold override file types. `tslpatchdata`, `__MACOSX` and hidden folders are ignored. If two roots share a file name the mod has options and the user ticks roots on the details page; otherwise all roots are used. Override is flat, so files are installed by lowercase base name.
 - Installer-only mods (`tslpatchdata/changes.ini`, no loose files) show as not supported until stage 4. Movies, modules (.mod/.rim/.erf), .tlk and music are listed as skipped.
 - Delete safety: a recorded file is deleted only if its size still matches the record; otherwise it's left and reported.
+
+### Stage 3 additions
+
+- `SyncPlan.conflicts` holds the `Mod`s per shared file; `lostBy` / `wonBy` give one mod's view. `ConflictsPage` lists them all.
+- `Profile` (`lib/src/mods/profile.dart`) stores order, enabled ids and chosen roots in `profiles.json`. Applying a profile only changes the list; the user still taps Apply. New mods go to the end, off.
+- `GameTools` (`lib/src/mods/game_tools.dart`): `check()` compares the install record with the folder listing. Missing files get `sha1 = SyncPlan.missing` so the next plan copies them again and the `backedUp` flag survives. Changed files (size differs) are reported and left. `backupSaves` walks `files/saves` and `copyOut`s every file into `save-backups/<game>/<timestamp>/`; `restoreSaves` `copyIn`s them back (same slot names replaced, others kept).
+- The mod list is a `SliverReorderableList` using `onReorderItem` (the index is already adjusted for the removed item).
 - Release builds use R8; `android/app/proguard-rules.pro` keeps `FileService` and the AIDL classes, since Shizuku loads them by name.
 
 ## File map
@@ -67,6 +74,11 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 | `lib/src/mods/sync_plan.dart` | `InstalledFile` record and the copy/delete plan |
 | `lib/src/mods/mod_store.dart` | mods.json, install records, backup paths in app storage |
 | `lib/src/mods/installer.dart` | Runs a plan through Shizuku with backups |
+| `lib/src/mods/profile.dart` | Saved setups |
+| `lib/src/mods/game_tools.dart` | Check installed files, save backups and restore |
+| `lib/src/conflicts_page.dart` | All shared files and their winners |
+| `lib/src/profiles_page.dart` | Save, switch and delete profiles |
+| `lib/src/save_backups_page.dart` | Back up, restore and delete save backups |
 | `lib/src/access_test_page.dart` | Stage 1 screen (menu > Access test) |
 | `lib/src/access_test.dart` | The access test steps and result summary |
 | `lib/src/shizuku_bridge.dart` | Dart side of the method channel |
@@ -93,8 +105,7 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 
 ## Next
 
-- Stage 2 follow-ups after the phone test: movies/modules folders if the port reads them, a real database (drift) if mods.json gets slow, drag-to-reorder.
-- Stage 3: conflict view per file, saved profiles, a full backup of `override` before the first apply.
+- Later: movies/modules folders if the port reads them, a real database (drift) if mods.json gets slow, export save backups out of app storage.
 - Stage 4: TSLPatcher installs with PyKotor in Chaquopy (see `docs/plan.md`). Needs clean base 2DA/TLK from the user's own install.
 
 ## Build notes
