@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../nwscript/compile_source.dart';
 import '../nwscript/compiler.dart';
 
 import 'formats/binary.dart';
@@ -800,23 +801,7 @@ class Patcher {
       return bytes == null ? null : decodeText(bytes);
     }
 
-    final nwscript = await fetch('nwscript.nss');
-    if (nwscript == null) throw CompileError('nwscript.nss isn\'t in the mod or the base game files');
-    final sources = <String, String>{};
-    final text = decodeText(source);
-    final queue = [text];
-    final includeRe = RegExp(r'^\s*#include\s*[<"]([^">]+)[">]', multiLine: true);
-    while (queue.isNotEmpty) {
-      for (final m in includeRe.allMatches(queue.removeLast())) {
-        final key = m.group(1)!.toLowerCase().replaceAll(RegExp(r'\.nss$'), '');
-        if (key == 'nwscript' || sources.containsKey(key)) continue;
-        final inc = await fetch('$key.nss');
-        if (inc == null) continue;
-        sources[key] = inc;
-        queue.add(inc);
-      }
-    }
-    return NwCompiler(nwscript: nwscript, include: (n) => sources[n]).compile(text, name);
+    return compileWithIncludes(decodeText(source), name, fetch);
   }
 
   // ---- HACKList ----

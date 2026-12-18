@@ -28,15 +28,8 @@ object ModArchive {
                 ?: throw IllegalStateException("Can't open the file")
             input.use { i -> tmp.outputStream().use { i.copyTo(it, BUFFER) } }
             outDir.mkdirs()
-            when (detect(tmp)) {
-                Format.ZIP -> unzip(tmp, outDir)
-                Format.SEVEN_ZIP -> un7z(tmp, outDir)
-                Format.RAR4 -> unrar(tmp, outDir)
-                Format.RAR5 -> throw IllegalArgumentException(
-                    "This is a RAR 5 archive, which can't be opened yet. Repack it as .zip or .7z."
-                )
-                Format.UNKNOWN -> throw IllegalArgumentException("Only .zip, .7z and .rar files can be imported")
-            }
+            extract(tmp, outDir)
+            openInner(outDir)
             val files = mutableListOf<Map<String, Any>>()
             outDir.walkTopDown().filter { it.isFile }.forEach { f ->
                 files.add(
@@ -64,6 +57,50 @@ object ModArchive {
     }
 
     private enum class Format { ZIP, SEVEN_ZIP, RAR4, RAR5, UNKNOWN }
+
+    private fun extract(file: File, outDir: File) {
+        when (detect(file)) {
+            Format.ZIP -> unzip(file, outDir)
+            Format.SEVEN_ZIP -> un7z(file, outDir)
+            Format.RAR4 -> unrar(file, outDir)
+            Format.RAR5 -> throw IllegalArgumentException(
+                "This is a RAR 5 archive, which can't be opened yet. Repack it as .zip or .7z."
+            )
+            Format.UNKNOWN -> throw IllegalArgumentException("Only .zip, .7z and .rar files can be imported")
+        }
+    }
+
+    private val innerTypes = setOf("zip", "7z", "rar")
+
+    /**
+     * Many mods pack their options as archives inside the archive. Each one
+     * is opened into a folder of the same name next to it (up to three
+     * levels deep), and the inner archive is removed. One that can't be
+     * opened stays as it is.
+     */
+    private fun openInner(outDir: File) {
+        repeat(3) {
+            val inner = outDir.walkTopDown()
+                .filter { it.isFile && it.extension.lowercase() in innerTypes && detect(it) != Format.UNKNOWN }
+                .toList()
+            if (inner.isEmpty()) return
+            var opened = 0
+            for (f in inner) {
+                var target = File(f.parentFile, f.nameWithoutExtension)
+                var n = 1
+                while (target.exists()) target = File(f.parentFile, "${f.nameWithoutExtension}_${n++}")
+                try {
+                    target.mkdirs()
+                    extract(f, target)
+                    f.delete()
+                    opened++
+                } catch (t: Throwable) {
+                    target.deleteRecursively()
+                }
+            }
+            if (opened == 0) return
+        }
+    }
 
     private fun detect(file: File): Format {
         val head = ByteArray(8)

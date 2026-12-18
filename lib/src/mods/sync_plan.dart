@@ -58,18 +58,22 @@ class SyncPlan {
   /// enabled mods have a file with the same name, the later mod wins.
   ///
   /// [patched] holds installer output by mod id. It comes after that mod's
-  /// loose files, so it wins over them.
+  /// loose files, so it wins over them. [dropped] holds install keys, by
+  /// mod id, that are left out (such as a .tpc texture converted to .tga).
   factory SyncPlan.build(List<Mod> mods, Map<String, InstalledFile> installed,
-      {Map<String, List<PatchedFile>> patched = const {}}) {
+      {Map<String, List<PatchedFile>> patched = const {}, Map<String, Set<String>> dropped = const {}}) {
     final wanted = <String, WantedFile>{};
     final providers = <String, List<Mod>>{};
     for (final mod in mods) {
       if (!mod.enabled || !mod.installable) continue;
+      final skip = dropped[mod.id] ?? const <String>{};
       mod.installFiles.forEach((name, file) {
+        if (skip.contains(name)) return;
         wanted[name] = WantedFile(name, mod, file);
         providers.putIfAbsent(name, () => []).add(mod);
       });
       for (final p in patched[mod.id] ?? const <PatchedFile>[]) {
+        if (skip.contains(p.name)) continue;
         wanted[p.name] = WantedFile(p.name, mod, ModFile(p.name, p.size, p.sha1), source: p.path);
         final list = providers.putIfAbsent(p.name, () => []);
         if (list.isEmpty || list.last.id != mod.id) list.add(mod);

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'games.dart';
+import 'mods/android_convert.dart';
 import 'mods/layout.dart';
 import 'mods/mod.dart';
 import 'mods/sync_plan.dart';
@@ -197,6 +198,17 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
               text: log.log.map((l) => l.toString()).join('\n'),
               subject: '${mod.name} installer log',
               maxHeight: 280,
+            ),
+          ],
+          if (plannedConversions(mod) case (textures: final t, scripts: final sc) when t + sc > 0) ...[
+            const SectionTitle('Changes for the phone'),
+            Notice(
+              [
+                if (t > 0) '$t PC texture${t == 1 ? '' : 's'} (.tpc) will go in as .tga, which the phone game reads.',
+                if (sc > 0)
+                  '$sc script${sc == 1 ? '' : 's'} (.nss) with no ready .ncs will be compiled. Include files are skipped.',
+                'This happens on Apply; the mod\'s own files stay as they are.',
+              ].join(' '),
             ),
           ],
           if (layout.roots.length > 1) ...[

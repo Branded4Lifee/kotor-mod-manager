@@ -848,6 +848,16 @@ class _ResultCard extends StatelessWidget {
             ReportPanel(title: 'Problems', text: result.problems.join('\n'), subject: 'KOTOR Mod Manager apply problems')
           else
             const Text('Every file went in as planned.'),
+          if (result.conversions.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            ReportPanel(
+              title: 'Converted for the phone',
+              text: [
+                for (final c in result.conversions) ...['${c.mod.name}:', for (final n in c.notes) '  $n'],
+              ].join('\n'),
+              subject: 'KOTOR Mod Manager conversions',
+            ),
+          ],
           if (result.menuNote != null) ...[
             const SizedBox(height: 6),
             Text(result.menuNote!, style: Theme.of(context).textTheme.bodySmall),

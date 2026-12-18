@@ -7,6 +7,7 @@ import '../games.dart';
 import '../patcher/patch_runner.dart';
 import '../patcher/base_files.dart';
 import '../shizuku_bridge.dart';
+import 'android_convert.dart';
 import 'layout.dart';
 import 'menu_note.dart';
 import 'mod_store.dart';
@@ -27,6 +28,9 @@ class ApplyResult {
 
   /// One entry for each installer mod that ran.
   final patchRuns = <ModPatchRun>[];
+
+  /// PC files turned into ones the phone game reads, one entry per mod.
+  final conversions = <ModConversion>[];
 
   bool get ok => problems.isEmpty;
 }
@@ -106,7 +110,28 @@ class Installer {
         result.problems.add('Main OBB: ${e.message}');
       }
     }
-    final plan = SyncPlan.build(store.mods, installed, patched: patched);
+    // PC-only files (packed textures, script source) become ones the
+    // phone game reads. See android_convert.dart.
+    final convert = AndroidConvert(store, game.id);
+    final dropped = <String, Set<String>>{};
+    for (final mod in store.mods) {
+      if (!mod.enabled || !mod.installable) continue;
+      final sources = <String, String>{
+        for (final e in mod.installFiles.entries) e.key: store.filePath(mod, e.value),
+        for (final p in patched[mod.id] ?? const <PatchedFile>[]) p.name: p.path,
+      };
+      onProgress(0, 1, 'Converting ${mod.name} for the phone');
+      try {
+        final c = await convert.run(mod, sources);
+        if (c.isEmpty) continue;
+        result.conversions.add(c);
+        dropped[mod.id] = c.dropped;
+        patched[mod.id] = [...?patched[mod.id], ...c.files];
+      } on FileSystemException catch (e) {
+        result.problems.add('${mod.name}: its files couldn\'t be converted (${e.message})');
+      }
+    }
+    final plan = SyncPlan.build(store.mods, installed, patched: patched, dropped: dropped);
     // A bare name goes to override; `modules/x.mod`, `streammusic/y.wav`
     // and so on go to that folder under the game's files folder.
     String pathOf(String key) => key.contains('/') ? '$files/$key' : '$folder/$key';

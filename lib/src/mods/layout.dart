@@ -44,7 +44,7 @@ const extensionFolders = <String, String>{
 /// Game files the app sees but doesn't install, and why.
 const skippedReasons = <String, String>{
   'tlk': 'talk table (needs the installer)',
-  'nss': 'script source (not used by the game)',
+  'nss': 'script source (compiled on Apply when no ready .ncs comes with it)',
   'mp3': 'music outside a streammusic folder',
 };
 
