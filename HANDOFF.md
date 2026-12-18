@@ -289,3 +289,9 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - Main screen: game card with status pills, apply card with counts, mod rows with a drag handle, icon, switch and menu. Tools moved to a side menu (Mods, Game, Diagnostics).
 - Every result, report and log (OBB test, folder test, folder report, access test, installer log, apply problems) is in a ReportPanel.
 - New app icon (layers in a gold hexagon) and a matching splash.
+
+### OBB test 3 result and test 4
+- Test 3 result: numbered streammusic tracks (01b, 03a, 04 ... 57) are plain 8-bit mono 22050 Hz PCM WAV, and their data chunk size reads 0. Named tracks (al_*, mus_*, credits, evil_ending) are raw MP3 data stored under a .wav name, with no RIFF header.
+- The menu theme is a named track, so a PCM file under its name is likely why the menu went silent.
+- Test 4 puts the smallest numbered track under numbered names and the smallest mus_ MP3 track under named names.
+- If the menu then plays, the installer has to give each name the format the game uses for it. PC music mods ship a .wav with a short fake WAV header in front of MP3 data, so that header must be stripped for named tracks. A PCM file for a named track would need an MP3 encoder.

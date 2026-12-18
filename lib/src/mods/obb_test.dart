@@ -19,11 +19,10 @@ class ObbTestResult {
   /// Every music name the test track went under.
   final musicNames = <String>[];
 
-  /// The game's own track used under every music name.
+  /// The game's own tracks used under the music names.
   String? donor;
 
-  /// The sound format of the donor and of the tracks that aren't plain
-  /// track numbers, as read from the main OBB.
+  /// The sound format of each donor track, as read from the main OBB.
   final formats = <String>[];
   final notes = <String>[];
 }
@@ -31,9 +30,10 @@ class ObbTestResult {
 /// Checks whether the game reads music and movies added to its patch OBB.
 ///
 /// The original patch OBB is copied into the app first and kept there. A copy
-/// of it gets one short track of the game's own music under the name of every
-/// music track in the main OBB, so the same piece plays everywhere if the game
-/// reads the patch OBB there, the menu included, and the legal notice in place of the Aspyr and BioWare logo
+/// of it gets real game music under the name of every music track in the
+/// main OBB: a plain WAV track under the numbered names and an MP3 track
+/// (stored under a .wav name, as the game does) under the named ones, the
+/// menu theme included. The legal notice goes in place of the Aspyr and BioWare logo
 /// movies, which are in the patch OBB, and under the name of the opening
 /// movie, which is only in the main OBB. The copy then replaces the patch OBB.
 /// [restore] puts the kept original back.
@@ -121,31 +121,31 @@ class ObbTest {
       }
 
       final add = <String, Object>{};
-      final donor = _pickDonor(mainEntries);
-      if (donor == null) throw const FileSystemException('Couldn\'t find a music track in the main OBB to test with');
-      result.donor = donor.name.split('/').last;
-      final donorFile = File('${_dir.path}/donor.wav');
-      progress('Copying ${result.donor} from the main OBB');
-      await bridge.zipExtract(main, donor.name, donorFile.path);
-      result.formats.add('${result.donor}: ${await describeWav(donorFile)}');
+      // Numbered tracks are plain WAV and named ones are MP3 data under a
+      // .wav name, so each kind gets a real game track of its own kind.
+      final pcm = _pickDonor(mainEntries, numbered: true);
+      final mp3 = _pickDonor(mainEntries, numbered: false);
+      if (pcm == null && mp3 == null) {
+        throw const FileSystemException('Couldn\'t find a music track in the main OBB to test with');
+      }
+      final pcmFile = File('${_dir.path}/donor_pcm.wav');
+      final mp3File = File('${_dir.path}/donor_mp3.wav');
+      for (final (d, f) in [(pcm, pcmFile), (mp3, mp3File)]) {
+        if (d == null) continue;
+        final base = d.name.split('/').last;
+        progress('Copying $base from the main OBB');
+        await bridge.zipExtract(main, d.name, f.path);
+        result.formats.add('$base: ${await describeWav(f)}');
+      }
+      result.donor = [
+        if (pcm != null) '${pcm.name.split('/').last} (numbered)',
+        if (mp3 != null) '${mp3.name.split('/').last} (named)',
+      ].join(' and ');
       for (final t in tracks) {
         final base = t.split('/').last;
-        add[t] = donorFile;
+        final isNumbered = RegExp(r'^[0-9]').hasMatch(base);
+        add[t] = isNumbered ? (pcm != null ? pcmFile : mp3File) : (mp3 != null ? mp3File : pcmFile);
         result.musicNames.add(base);
-      }
-      final named = [for (final t in tracks) if (!RegExp(r'^[0-9]').hasMatch(t.split('/').last)) t];
-      for (final t in named.take(12)) {
-        final base = t.split('/').last;
-        progress('Reading the format of $base');
-        final f = File('${_dir.path}/probe.wav');
-        try {
-          await bridge.zipExtract(main, t, f.path);
-          result.formats.add('$base: ${await describeWav(f)}');
-        } on Exception {
-          result.formats.add('$base: couldn\'t read it');
-        } finally {
-          if (await f.exists()) await f.delete();
-        }
       }
       String? legal;
       for (final e in existing) {
@@ -206,23 +206,27 @@ class ObbTest {
       rethrow;
     } finally {
       if (await work.exists()) await work.delete();
-      final d = File('${_dir.path}/donor.wav');
-      if (await d.exists()) await d.delete();
+      for (final n in ['donor_pcm.wav', 'donor_mp3.wav']) {
+        final d = File('${_dir.path}/$n');
+        if (await d.exists()) await d.delete();
+      }
     }
     return result;
   }
 
-  /// The smallest numbered music track over 150 KB, so it's real music but
-  /// quick to copy. Falls back to the smallest track of any name.
-  static ({String name, int size})? _pickDonor(List<({String name, int size})> entries) {
+  /// A real music track of one kind, small enough to copy quickly: the
+  /// smallest numbered track (plain WAV) over 150 KB, or the smallest
+  /// mus_ track (MP3 under a .wav name) over 150 KB.
+  static ({String name, int size})? _pickDonor(List<({String name, int size})> entries, {required bool numbered}) {
     final music = [
       for (final e in entries)
         if (e.name.toLowerCase().startsWith('streammusic/') && e.name.toLowerCase().endsWith('.wav')) e
     ]..sort((a, b) => a.size.compareTo(b.size));
-    bool numbered(String n) => RegExp(r'^[0-9]').hasMatch(n.split('/').last);
-    return music.where((e) => e.size > 150000 && numbered(e.name)).firstOrNull ??
-        music.where((e) => e.size > 150000).firstOrNull ??
-        music.lastOrNull;
+    String base(String n) => n.split('/').last.toLowerCase();
+    bool isNumbered(String n) => RegExp(r'^[0-9]').hasMatch(base(n));
+    if (numbered) return music.where((e) => e.size > 150000 && isNumbered(e.name)).firstOrNull;
+    return music.where((e) => e.size > 150000 && base(e.name).startsWith('mus_')).firstOrNull ??
+        music.where((e) => e.size > 150000 && !isNumbered(e.name)).firstOrNull;
   }
 
   /// A short description of a WAV file's sound format, read from its header.

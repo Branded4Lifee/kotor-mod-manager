@@ -81,7 +81,7 @@ class _FolderTestPageState extends State<FolderTestPage> {
 
   String _obbText(ObbTestResult r) => [
         'OBB music test',
-        'Test track: ${r.donor ?? 'none'}, under ${r.musicFiles} music names',
+        'Test tracks: ${r.donor ?? 'none'}, under ${r.musicFiles} music names',
         'Opening movie swapped: ${r.movie ? 'yes' : 'no'}',
         'Logos swapped: ${r.logos.isEmpty ? 'none' : r.logos.join(', ')}',
         if (r.notes.isNotEmpty) 'Notes: ${r.notes.join(' ')}',
@@ -129,8 +129,8 @@ class _FolderTestPageState extends State<FolderTestPage> {
               const Text('The original patch OBB is kept in this app first, and Put the original OBB back returns it.'),
               const SizedBox(height: 8),
               const BulletList([
-                'Music: one short piece of the game\'s own music under every track name, so you hear the same '
-                    'piece wherever the game reads the patch OBB.',
+                'Music: two pieces of the game\'s own music under every track name, one plain WAV for the '
+                    'numbered tracks and one MP3 for the named ones like the menu theme.',
                 'Movies: the legal notice in place of the Aspyr and BioWare logos and the opening movie of a new game.',
                 'Needs free space for a copy of the patch OBB and takes a few minutes.',
               ]),
@@ -139,7 +139,7 @@ class _FolderTestPageState extends State<FolderTestPage> {
               const SizedBox(height: 4),
               const StepList([
                 'Start KOTOR and watch the logos: does the legal notice show in place of one?',
-                'Listen to the main menu: normal music, the same short piece, or nothing?',
+                'Listen to the main menu: its normal theme, a different piece of KOTOR music, or nothing?',
                 'Start a new game: does the opening movie show the legal notice?',
                 'Come back here, tap Share on the result to send it, then tap Put the original OBB back.',
               ]),
@@ -172,7 +172,7 @@ class _FolderTestPageState extends State<FolderTestPage> {
           ),
           if (obb != null) ...[
             Notice(
-              '${obb.donor ?? 'The test track'} went in for ${obb.musicFiles} music tracks'
+              '${obb.donor ?? 'The test tracks'} went in for ${obb.musicFiles} music tracks'
               '${obb.movie ? ', the legal notice for the opening movie' : ''}'
               '${obb.logos.isNotEmpty ? ', and the legal notice for ${obb.logos.join(' and ')}' : ''}.',
               tone: Tone.good,
