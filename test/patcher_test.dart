@@ -178,6 +178,7 @@ File0=c.uti
       ..set('Tag', GffType.string, 'old')
       ..set('Cost', GffType.dword, 10)
       ..set('LocalizedName', GffType.locString, LocString(strRef: 5))
+      ..set('Description', GffType.locString, LocString(strRef: 5))
       ..set('PropertiesList', GffType.list, <GffStruct>[]);
     final io = MemIO()
       ..mod['item.uti'] = Gff('UTI ', item).write()
@@ -192,7 +193,7 @@ File0=item.uti
 Tag=new_tag
 Cost=250
 LocalizedName(strref)=StrRef0
-LocalizedName(lang0)=Fancy Blade
+Description(lang0)=Fancy Blade
 AddField0=prop
 [prop]
 FieldType=Struct
@@ -209,9 +210,13 @@ Value=45
     final g = Gff.read(r.override['item.uti']!).root;
     expect(g['Tag'], 'new_tag');
     expect(g['Cost'], 250);
+    // The new line's text is written into the item, for the Android game.
     final name = g['LocalizedName'] as LocString;
-    expect(name.strRef, 1);
-    expect(name.strings[0], 'Fancy Blade');
+    expect(name.strRef, -1);
+    expect(name.strings[0], 'Name');
+    expect(name.strings[1], 'Name');
+    expect((g['Description'] as LocString).strings[0], 'Fancy Blade');
+    expect(r.tlk!.entries[1].text, 'Name', reason: 'dialog.tlk still gets the line');
     final props = g['PropertiesList'] as List<GffStruct>;
     expect(props.single['PropertyName'], 45);
   });

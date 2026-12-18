@@ -99,6 +99,36 @@ class Patcher {
   final _archives = <String, Erf>{};
   Tlk? _tlk;
 
+  /// Text of the dialog.tlk lines this mod adds or replaces, by line number.
+  /// The Android game reads dialog.tlk only from its own data file, so these
+  /// are also written straight into the dialogs and items that use them.
+  final newLines = <int, String>{};
+  var _inlined = 0;
+
+  /// Writes the text of the mod's new dialog lines into every text field of
+  /// [root] that points at one, so the game shows it without dialog.tlk.
+  void _inline(GffStruct root) {
+    void walk(GffStruct st) {
+      for (final f in st.fields) {
+        final v = f.value;
+        if (v is LocString) {
+          final text = newLines[v.strRef];
+          if (text != null) {
+            v.strRef = -1;
+            v.strings[0] = text; // English, male speaker
+            v.strings[1] = text; // English, female speaker
+            _inlined++;
+          }
+        } else if (v is GffStruct) {
+          walk(v);
+        } else if (v is List<GffStruct>) {
+          v.forEach(walk);
+        }
+      }
+    }
+    walk(root);
+  }
+
   void info(String t) => result.log.add(PatchLog(PatchLevel.info, t));
   void warn(String t) => result.log.add(PatchLog(PatchLevel.warning, t));
   void error(String t) => result.log.add(PatchLog(PatchLevel.error, t));
@@ -136,7 +166,14 @@ class Patcher {
       }
     }
     _tables.forEach((name, t) => result.override[name] = t.toBinary());
-    _gffs.forEach((name, g) => result.override[name] = g.write());
+    _gffs.forEach((name, g) {
+      _inline(g.root);
+      result.override[name] = g.write();
+    });
+    if (_inlined > 0) {
+      info('Wrote $_inlined new dialog lines straight into the files that use them, '
+          'since the Android game keeps its own dialog.tlk');
+    }
     _archives.forEach((name, a) => result.modules[name] = a.write());
     result.tlk = _tlk;
     return result;
@@ -220,7 +257,9 @@ class Patcher {
         throw PatchError('${e.key} points at line ${e.value}, which append.tlk doesn\'t have');
       }
       final tlk = await _dialog();
-      strRefs[int.parse(slot.group(1)!)] = tlk.append(append.entries[index].copy());
+      final line = tlk.append(append.entries[index].copy());
+      strRefs[int.parse(slot.group(1)!)] = line;
+      newLines[line] = append.entries[index].text;
     }
     info('Added ${strRefs.length} lines to dialog.tlk');
   }
@@ -242,10 +281,13 @@ class Patcher {
       // Replacing, `StrRef39025=0` names the dialog.tlk line to overwrite.
       final target = int.tryParse(e.key.trim()) ?? (replace && slot != null ? int.parse(slot.group(1)!) : null);
       if (!replace && slot != null) {
-        strRefs[int.parse(slot.group(1)!)] = tlk.append(src.entries[index].copy());
+        final line = tlk.append(src.entries[index].copy());
+        strRefs[int.parse(slot.group(1)!)] = line;
+        newLines[line] = src.entries[index].text;
       } else if (target != null) {
         if (target < 0 || target >= tlk.entries.length) throw PatchError('$file: dialog.tlk has no line $target');
         tlk.entries[target] = src.entries[index].copy();
+        newLines[target] = src.entries[index].text;
       } else {
         warn('$file: "${e.key}" isn\'t supported and was skipped');
         continue;
@@ -569,6 +611,7 @@ class Patcher {
           _modifyField(gff.root, k, e.value, name);
         }
       }
+      _inline(gff.root);
       if (archive != null) {
         archive.put(ResKey.fromFileName(name)!, gff.write());
       }

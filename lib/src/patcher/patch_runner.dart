@@ -204,8 +204,8 @@ class PatchRunner {
           run.files.add(await _write(dir, 'dialog.tlk', tlk.write()));
           tlkPath = '$dir/dialog.tlk';
           current['dialog.tlk'] = tlkPath;
-          run.log.add(const PatchLog(PatchLevel.warning,
-              'dialog.tlk goes into override. It isn\'t known yet whether the Android game reads it from there.'));
+          run.log.add(const PatchLog(PatchLevel.info,
+              'dialog.tlk also goes into override; the new lines are written into the files that use them too.'));
         }
         for (final e in result.modules.entries) {
           final key = 'modules/${e.key}';
