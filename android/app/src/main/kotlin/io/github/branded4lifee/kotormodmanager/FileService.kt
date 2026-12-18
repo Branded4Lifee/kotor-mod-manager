@@ -23,21 +23,17 @@ class FileService : IFileService.Stub() {
 
     override fun uid(): Int = Process.myUid()
 
-    override fun list(path: String): String = result { out ->
+    override fun listTo(path: String, dest: ParcelFileDescriptor): String = result { out ->
         val dir = File(path)
         if (!dir.exists()) throw IllegalStateException("Not found")
         if (!dir.isDirectory) throw IllegalStateException("Not a folder")
         val files = dir.listFiles() ?: throw IllegalStateException("Folder can't be read")
-        val entries = JSONArray()
-        files.sortedBy { it.name.lowercase() }.forEach { f ->
-            entries.put(
-                JSONObject()
-                    .put("name", f.name)
-                    .put("dir", f.isDirectory)
-                    .put("size", if (f.isFile) f.length() else 0L)
-            )
+        writeEntries(dest) { entry ->
+            files.sortedBy { it.name.lowercase() }.forEach { f ->
+                entry(f.name, f.isDirectory, if (f.isFile) f.length() else 0L)
+            }
         }
-        out.put("entries", entries)
+        out.put("count", files.size)
     }
 
     override fun stat(path: String): String = result { out ->
@@ -112,15 +108,18 @@ class FileService : IFileService.Stub() {
         out.put("size", f.length())
     }
 
-    override fun zipList(path: String): String = result { out ->
-        val entries = JSONArray()
+    override fun zipListTo(path: String, dest: ParcelFileDescriptor): String = result { out ->
+        var count = 0
         ZipFile(File(path)).use { zip ->
-            for (e in zip.entries()) {
-                if (e.isDirectory) continue
-                entries.put(JSONObject().put("name", e.name).put("size", e.size))
+            writeEntries(dest) { entry ->
+                for (e in zip.entries()) {
+                    if (e.isDirectory) continue
+                    entry(e.name, false, e.size)
+                    count++
+                }
             }
         }
-        out.put("entries", entries)
+        out.put("count", count)
     }
 
     override fun zipExtract(zip: String, entry: String, dest: ParcelFileDescriptor): String = result { out ->
@@ -130,6 +129,22 @@ class FileService : IFileService.Stub() {
                 z.getInputStream(e).use { it.copyTo(output, BUFFER) }
                 out.put("size", e.size)
             }
+        }
+    }
+
+    /** Streams entries as a JSON array, one at a time, so a long list never sits in memory as one string. */
+    private inline fun writeEntries(dest: ParcelFileDescriptor, body: ((String, Boolean, Long) -> Unit) -> Unit) {
+        ParcelFileDescriptor.AutoCloseOutputStream(dest).bufferedWriter(Charsets.UTF_8).use { w ->
+            w.write("[")
+            var first = true
+            body { name, dir, size ->
+                if (!first) w.write(",")
+                first = false
+                w.write("{\"name\":")
+                w.write(JSONObject.quote(name))
+                w.write(",\"dir\":$dir,\"size\":$size}")
+            }
+            w.write("]")
         }
     }
 

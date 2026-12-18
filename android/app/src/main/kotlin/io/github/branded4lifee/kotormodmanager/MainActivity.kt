@@ -16,6 +16,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import rikka.shizuku.Shizuku
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -92,12 +94,18 @@ class MainActivity : FlutterActivity() {
             "requestPermission" -> requestPermission(result)
             "bind" -> bind(result)
             "packages" -> result.success(packages(call.argument<List<String>>("names") ?: emptyList()))
-            "list", "stat", "mkdirs", "readText", "delete" -> {
+            "list", "zipList" -> {
+                val path = call.argument<String>("path")
+                if (path == null) result.error("BAD_ARGS", "path is required", null)
+                else fileCall(result) { svc ->
+                    if (call.method == "list") listed { svc.listTo(path, it) } else listed { svc.zipListTo(path, it) }
+                }
+            }
+            "stat", "mkdirs", "readText", "delete" -> {
                 val path = call.argument<String>("path")
                 if (path == null) result.error("BAD_ARGS", "path is required", null)
                 else fileCall(result) { svc ->
                     when (call.method) {
-                        "list" -> svc.list(path)
                         "stat" -> svc.stat(path)
                         "mkdirs" -> svc.mkdirs(path)
                         "readText" -> svc.readText(path)
@@ -136,11 +144,6 @@ class MainActivity : FlutterActivity() {
                 val path = call.argument<String>("path")
                 if (path == null) result.error("BAD_ARGS", "path is required", null)
                 else fileCall(result) { svc -> svc.head(path, call.argument<Int>("count") ?: 16) }
-            }
-            "zipList" -> {
-                val path = call.argument<String>("path")
-                if (path == null) result.error("BAD_ARGS", "path is required", null)
-                else fileCall(result) { svc -> svc.zipList(path) }
             }
             "zipExtract" -> {
                 val zip = call.argument<String>("zip")
@@ -267,6 +270,22 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * Runs a list call that writes its entries into a temporary file in the
+     * app's cache, then hands Dart the usual reply with "entries" added.
+     */
+    private fun listed(call: (ParcelFileDescriptor) -> String): String {
+        val tmp = File.createTempFile("list", ".json", cacheDir)
+        try {
+            val mode = ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_TRUNCATE
+            val status = JSONObject(ParcelFileDescriptor.open(tmp, mode).use { call(it) })
+            if (status.optBoolean("ok")) status.put("entries", JSONArray(tmp.readText()))
+            return status.toString()
+        } finally {
+            tmp.delete()
+        }
+    }
+
     private fun fileCall(result: MethodChannel.Result, block: (IFileService) -> String) {
         val service = fileService
         if (service == null) {
@@ -303,7 +322,7 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "kmm/shizuku"
         private const val PERMISSION_REQUEST = 4201
         private const val IMPORT_REQUEST = 4202
-        private const val SERVICE_VERSION = 3
+        private const val SERVICE_VERSION = 4
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
     }
 }

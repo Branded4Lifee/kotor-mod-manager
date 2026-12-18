@@ -10,7 +10,6 @@ interface IFileService {
     void destroy() = 16777114;
 
     int uid() = 1;
-    String list(String path) = 2;
     String stat(String path) = 3;
     String mkdirs(String path) = 4;
     String writeText(String path, String text) = 5;
@@ -25,8 +24,12 @@ interface IFileService {
 
     // First bytes of a file as hex, to tell what kind of file it is.
     String head(String path, int count) = 10;
-    // Entries of a zip file (the game's OBB may be one): name, size.
-    String zipList(String path) = 11;
     // Writes one zip entry into the descriptor the app passes.
     String zipExtract(String zip, String entry, in ParcelFileDescriptor dest) = 12;
+
+    // Lists write their entries as a JSON array into the descriptor the app
+    // passes, because a long list (a big override folder, the OBB's zip
+    // index) doesn't fit in one binder reply. The reply holds only "ok".
+    String listTo(String path, in ParcelFileDescriptor dest) = 13;
+    String zipListTo(String path, in ParcelFileDescriptor dest) = 14;
 }

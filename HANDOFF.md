@@ -136,6 +136,12 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 - Unverified against the game (check by comparing with a game .ncs, or on device): SAVEBP order (we assume BP is set to the top of the globals, then the old BP is pushed; global offsets are `pos - globalsSize`), STORE_STATE's first number (we give the globals size), OBJECT_SELF = CONST object 0 and OBJECT_INVALID = 1, vector `==` is refused.
 - 53 tests pass.
 
+## Fix after the stage 6 build
+
+- On the phone, Base game files failed with "Transaction failed on small parcel": a long list (the OBB's zip index) was sent back as one binder reply, which has a size limit (about 1 MB) and can kill the service.
+- `list` and `zipList` now stream their entries as a JSON array into a temp file the app passes (`listTo` = 13, `zipListTo` = 14; old 2 and 11 removed). MainActivity reads the file and gives Dart the same reply as before, so Dart is unchanged. SERVICE_VERSION 4.
+- A failed OBB listing is now a note on the page instead of stopping the scan.
+
 ## Next
 
 - One manual APK build (Actions, Check and build, Run workflow) to check stages 4 to 6 on the phone, including the Kotlin service changes that haven't been compiled yet.

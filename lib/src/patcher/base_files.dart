@@ -109,7 +109,13 @@ class BaseFiles {
         scan.notes.add('${f.name} (${formatBytes(f.size)}) isn\'t a zip; it starts with ${head.hex}.');
         continue;
       }
-      final entries = await bridge.zipList(path);
+      final List<({String name, int size})> entries;
+      try {
+        entries = await bridge.zipList(path);
+      } on Exception catch (e) {
+        scan.notes.add('Couldn\'t read the file list inside ${f.name}: $e');
+        continue;
+      }
       scan.notes.add('${f.name} is a zip with ${entries.length} files.');
       for (final e in entries) {
         _note(scan, FileSpot(path, zipEntry: e.name, size: e.size));
