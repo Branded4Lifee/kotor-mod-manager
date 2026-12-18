@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Placeholder icon: a dark tile with a green blade. -->
+<!-- App icon: three stacked layers (mods over the base game) in a gold hexagon on a dark tile. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="48dp"
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
-    <path android:fillColor="#FF101418" android:pathData="M8,0h32a8,8 0,0 1,8 8v32a8,8 0,0 1,-8 8h-32a8,8 0,0 1,-8 -8v-32a8,8 0,0 1,8 -8z" />
-    <path android:fillColor="#FF4CAF50" android:pathData="M22.5,6h3v26h-3z" />
-    <path android:fillColor="#FFB0BEC5" android:pathData="M18,32h12v3h-12zM22,35h4v7h-4z" />
+    <path android:fillColor="#FF0B0F14" android:pathData="M10,0h28a10,10 0,0 1,10 10v28a10,10 0,0 1,-10 10h-28a10,10 0,0 1,-10 -10v-28a10,10 0,0 1,10 -10z" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFE3B04B" android:strokeWidth="2.2"
+        android:pathData="M24,5.5L40,14.75L40,33.25L24,42.5L8,33.25L8,14.75Z" />
+    <path android:fillColor="#FFE3B04B" android:pathData="M24,14L33,18.5L24,23L15,18.5Z" />
+    <path android:fillColor="#FFB8892F" android:pathData="M15,22.5L17.6,21.2L24,24.4L30.4,21.2L33,22.5L24,27Z" />
+    <path android:fillColor="#FF5BA8E0" android:pathData="M15,26.5L17.6,25.2L24,28.4L30.4,25.2L33,26.5L24,31Z" />
 </vector>

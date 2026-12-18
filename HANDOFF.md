@@ -281,3 +281,11 @@ Test 2: the tone played in game, the main menu stayed silent, and the BioWare lo
 Test 3 puts the smallest numbered game track over 150 KB (taken from the player's main OBB) under every music name in the patch OBB, so the same piece plays everywhere.
 It also lists the sound format of that track and of up to 12 tracks that aren't plain numbers, read from their headers.
 If the menu then plays that track, our generated WAV was the problem. If the menu stays silent, the menu reads its music some other way.
+
+### UI cleanup
+- `lib/src/ui/theme.dart`: one dark theme for the whole app (navy background, gold accent, rounded cards, AppColors).
+- `lib/src/ui/widgets.dart`: shared pieces every screen uses: SectionTitle, Notice, StatusPill, Panel, ProgressPanel, EmptyState, StepList, BulletList, ReportPanel (Copy and Share buttons), confirm(), showSnack().
+- Share goes through the `shareText` method on the `kmm/shizuku` channel (Android share sheet); if it fails it falls back to Copy.
+- Main screen: game card with status pills, apply card with counts, mod rows with a drag handle, icon, switch and menu. Tools moved to a side menu (Mods, Game, Diagnostics).
+- Every result, report and log (OBB test, folder test, folder report, access test, installer log, apply problems) is in a ReportPanel.
+- New app icon (layers in a gold hexagon) and a matching splash.

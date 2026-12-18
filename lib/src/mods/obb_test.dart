@@ -261,7 +261,7 @@ class ObbTest {
         final rate = b.getUint32(at + 12, Endian.little);
         final bits = b.getUint16(at + 22, Endian.little);
         final kind = switch (codec) { 1 => 'PCM', 2 => 'MS ADPCM', 17 => 'IMA ADPCM', 85 => 'MP3', _ => 'codec $codec' };
-        fmt = '$kind ${ch == 1 ? 'mono' : '$ch channels'} $rate Hz ${bits}-bit';
+        fmt = '$kind ${ch == 1 ? 'mono' : '$ch channels'} $rate Hz $bits-bit';
       }
       if (id == 'data') break;
       at += 8 + len + (len & 1);

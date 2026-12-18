@@ -160,6 +160,19 @@ class MainActivity : FlutterActivity() {
                 }
             }
             "appDir" -> result.success(filesDir.absolutePath)
+            "shareText" -> {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, call.argument<String>("text") ?: "")
+                    putExtra(Intent.EXTRA_SUBJECT, call.argument<String>("subject") ?: "")
+                }
+                try {
+                    startActivity(Intent.createChooser(send, call.argument<String>("subject") ?: "Share"))
+                    result.success(null)
+                } catch (e: ActivityNotFoundException) {
+                    result.error("NO_APP", "No app can share text", null)
+                }
+            }
             "importArchive" -> pickArchive(result)
             else -> result.notImplemented()
         }

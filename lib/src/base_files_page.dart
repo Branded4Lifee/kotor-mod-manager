@@ -8,6 +8,7 @@ import 'mods/mod_store.dart';
 import 'patcher/base_files.dart';
 import 'patcher/formats/twoda.dart';
 import 'shizuku_bridge.dart';
+import 'ui/widgets.dart';
 
 /// Finds the game's untouched 2DA tables and dialog.tlk and copies them
 /// into the app, where the patcher will start from them.
@@ -91,60 +92,74 @@ class _BaseFilesPageState extends State<BaseFilesPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Base game files')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
         children: [
-          const Text(
-            'Patcher mods edit the game\'s own tables and text. The app keeps untouched copies of them here, '
+          const Notice(
+            'Installer mods edit the game\'s own tables and text. The app keeps untouched copies of them here, '
             'taken from your install, and never shares them.',
           ),
-          const SizedBox(height: 12),
-          Card(
-            child: ListTile(
-              title: Text(info == null ? 'Nothing copied yet' : '${info.twoDas} tables, ${info.tlkLines} text lines, ${info.scripts} scripts'),
-              subtitle: info == null ? null : Text('From ${info.source}\n${info.time.toLocal()}'),
-            ),
+          Panel(
+            title: info == null ? 'Nothing copied yet' : 'Copied',
+            icon: info == null ? Icons.cloud_download_outlined : Icons.check_circle_outline,
+            children: [
+              if (info == null)
+                const Text('Tap Look for base files, then Copy them into the app.')
+              else ...[
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  StatusPill('${info.twoDas} tables', tone: Tone.good),
+                  StatusPill('${info.tlkLines} text lines', tone: Tone.good),
+                  StatusPill('${info.scripts} scripts', tone: Tone.good),
+                ]),
+                const SizedBox(height: 8),
+                Text('From ${info.source}\n${info.time.toLocal()}', style: Theme.of(context).textTheme.bodySmall),
+              ],
+              const SizedBox(height: 14),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton(onPressed: _busy ? null : _find, child: const Text('Look for base files')),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _busy || (scan != null && !scan.usable) ? null : _copy,
+                    child: const Text('Copy into the app'),
+                  ),
+                ),
+              ]),
+            ],
           ),
-          if (info != null)
-            for (final w in info.warnings)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(w, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-              ),
-          if (_busy) ...[
-            const LinearProgressIndicator(),
-            if (_progress != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_progress!)),
-          ],
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-            ),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, children: [
-            FilledButton.tonal(onPressed: _busy ? null : _find, child: const Text('Look for base files')),
-            FilledButton(
-              onPressed: _busy || (scan != null && !scan.usable) ? null : _copy,
-              child: const Text('Copy them into the app'),
-            ),
-          ]),
+          if (info != null) for (final w in info.warnings) Notice(w, tone: Tone.warn),
+          if (_busy) ProgressPanel(text: _progress),
+          if (_error != null) Notice(_error!, tone: Tone.bad),
           if (scan != null) ...[
-            const SizedBox(height: 12),
-            Text('What was found', style: Theme.of(context).textTheme.titleMedium),
-            for (final n in scan.notes) Text('• $n'),
-            if (scan.key != null) Text('• chitin.key: ${scan.key}'),
-            if (scan.dialogTlk != null) Text('• dialog.tlk: ${scan.dialogTlk}'),
+            const SectionTitle('What was found'),
+            Panel(children: [
+              BulletList([
+                ...scan.notes,
+                if (scan.key != null) 'chitin.key: ${scan.key}',
+                if (scan.dialogTlk != null) 'dialog.tlk: ${scan.dialogTlk}',
+              ]),
+            ]),
           ],
           if (_tables.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text('Tables (${_tables.length})', style: Theme.of(context).textTheme.titleMedium),
-            for (final t in _tables)
-              ListTile(
-                dense: true,
-                title: Text(t),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                  builder: (_) => TwoDAViewPage(file: File('${_local.twoDaDir}/$t')),
-                )),
+            SectionTitle('Tables (${_tables.length})'),
+            Card(
+              child: ExpansionTile(
+                title: const Text('Browse tables'),
+                children: [
+                  for (final t in _tables)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.table_rows_outlined, size: 18),
+                      title: Text(t),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                        builder: (_) => TwoDAViewPage(file: File('${_local.twoDaDir}/$t')),
+                      )),
+                    ),
+                ],
               ),
+            ),
           ],
         ],
       ),
@@ -174,7 +189,7 @@ class TwoDAViewPage extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             scrollDirection: Axis.horizontal,
             child: SingleChildScrollView(
-              child: SelectableText(snap.data!, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+              child: SelectableText(snap.data!, style: monoStyle),
             ),
           );
         },

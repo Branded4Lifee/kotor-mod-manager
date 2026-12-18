@@ -138,6 +138,10 @@ class ShizukuBridge {
   Future<void> zipExtract(String zip, String entry, String dest) =>
       _fs('zipExtract', {'zip': zip, 'entry': entry, 'dest': dest});
 
+  /// Opens Android's share sheet with [text], so it can be sent to any app.
+  Future<void> shareText(String text, String subject) =>
+      _channel.invokeMethod('shareText', {'text': text, 'subject': subject});
+
   /// The app's private files folder.
   Future<String> appDir() async => (await _channel.invokeMethod<String>('appDir'))!;
 

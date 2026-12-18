@@ -5,6 +5,8 @@ import 'games.dart';
 import 'mods/game_tools.dart';
 import 'mods/mod_store.dart';
 import 'shizuku_bridge.dart';
+import 'ui/theme.dart';
+import 'ui/widgets.dart';
 
 /// Copies of the game's saves folder, kept in the app's own storage.
 class SaveBackupsPage extends StatefulWidget {
@@ -69,21 +71,14 @@ class _SaveBackupsPageState extends State<SaveBackupsPage> {
       });
 
   Future<void> _restore(SaveBackup b) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Restore this backup?'),
-        content: const Text(
-          'Saves in the game with the same slot as a save in this backup are replaced by the backup copy. '
+    final ok = await confirm(
+      context,
+      title: 'Restore this backup?',
+      text: 'Saves in the game with the same slot as a save in this backup are replaced by the backup copy. '
           'Other saves stay. Close KOTOR first.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Restore')),
-        ],
-      ),
+      action: 'Restore',
     );
-    if (ok != true) return;
+    if (!ok) return;
     await _work((tools) async {
       final n = await tools.restoreSaves(b, _onProgress);
       return 'Restored $n files.';
@@ -91,25 +86,20 @@ class _SaveBackupsPageState extends State<SaveBackupsPage> {
   }
 
   Future<void> _delete(SaveBackup b) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete this backup?'),
-        content: const Text('This only deletes the copy in this app. Your saves in the game stay.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete')),
-        ],
-      ),
+    final ok = await confirm(
+      context,
+      title: 'Delete this backup?',
+      text: 'This only deletes the copy in this app. Your saves in the game stay.',
+      action: 'Delete',
+      danger: true,
     );
-    if (ok != true) return;
+    if (!ok) return;
     await b.dir.delete(recursive: true);
     await _reload();
   }
 
   void _snack(String text) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    if (mounted) showSnack(context, text);
   }
 
   String _label(SaveBackup b) {
@@ -124,36 +114,40 @@ class _SaveBackupsPageState extends State<SaveBackupsPage> {
       appBar: AppBar(title: const Text('Save backups')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _busy ? null : _backup,
-        icon: const Icon(Icons.backup),
+        icon: const Icon(Icons.backup_outlined),
         label: const Text('Back up saves'),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 96),
         children: [
-          Text(
+          const Notice(
             'Back up your saves before trying big mods. Backups stay in this app until you delete them, '
             'and are lost if you uninstall it.',
-            style: Theme.of(context).textTheme.bodySmall,
           ),
-          if (_busy) ...[
-            const SizedBox(height: 12),
-            const LinearProgressIndicator(),
-            if (_progress != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_progress!)),
-          ],
-          const SizedBox(height: 8),
+          if (_busy) ProgressPanel(text: _progress),
           if (_backups.isEmpty && !_busy)
-            const Padding(padding: EdgeInsets.all(24), child: Text('No backups yet.', textAlign: TextAlign.center)),
+            const EmptyState(
+              icon: Icons.save_outlined,
+              title: 'No backups yet',
+              text: 'Tap Back up saves to keep a copy of every save in the game.',
+            ),
+          if (_backups.isNotEmpty) const SectionTitle('Backups'),
           for (final b in _backups)
             Card(
               child: ListTile(
+                leading: const Icon(Icons.inventory_2_outlined, color: AppColors.gold),
                 title: Text(_label(b)),
                 subtitle: Text('${b.files} files · ${formatBytes(b.bytes)}'),
                 trailing: PopupMenuButton<String>(
                   enabled: !_busy,
                   onSelected: (v) => v == 'restore' ? _restore(b) : _delete(b),
                   itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'restore', child: Text('Restore')),
-                    PopupMenuItem(value: 'delete', child: Text('Delete')),
+                    PopupMenuItem(value: 'restore', child: ListTile(leading: Icon(Icons.restore), title: Text('Restore'))),
+                    PopupMenuItem(
+                        value: 'delete',
+                        child: ListTile(
+                            leading: Icon(Icons.delete_outline, color: AppColors.bad),
+                            title: Text('Delete', style: TextStyle(color: AppColors.bad)))),
                   ],
                 ),
               ),

@@ -7,6 +7,8 @@ import 'mods/sync_plan.dart';
 import 'patcher/namespaces.dart';
 import 'patcher/patch_runner.dart';
 import 'patcher/patcher.dart';
+import 'ui/theme.dart';
+import 'ui/widgets.dart';
 
 /// Shows what's in a mod and lets the user pick which folders to install
 /// when the mod has options.
@@ -104,128 +106,159 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
     final plan = widget.plan();
     final lost = mod.enabled ? plan?.lostBy(mod) ?? const {} : const <String, Mod>{};
     final won = mod.enabled ? plan?.wonBy(mod) ?? const {} : const <String, List<Mod>>{};
+    final (IconData kindIcon, String kindName, String kindText) = switch (layout.kind) {
+      ModKind.loose => (
+          Icons.folder_zip_outlined,
+          'Loose-file mod',
+          'Its files are copied into the game\'s override folder, and into its modules, movies and lips folders '
+              'when it has files for those. Music, sound and voice go into the game\'s patch OBB, with the '
+              'original kept in the app.'
+        ),
+      ModKind.patcher => (
+          Icons.auto_fix_high_outlined,
+          'Installer mod',
+          'It has an installer (a changes.ini). The app runs it on Apply, starting from the game\'s base files, '
+              'and copies what it makes into override.'
+        ),
+      ModKind.unsupported => (Icons.block_outlined, 'Nothing to install', 'This archive has no files the game loads.'),
+    };
     return Scaffold(
       appBar: AppBar(
         title: Text(mod.name, overflow: TextOverflow.ellipsis),
-        actions: [IconButton(onPressed: _rename, icon: const Icon(Icons.edit), tooltip: 'Rename')],
+        actions: [IconButton(onPressed: _rename, icon: const Icon(Icons.edit_outlined), tooltip: 'Rename')],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
         children: [
-          Text('From ${mod.source.isEmpty ? 'an archive' : mod.source}', style: small),
-          const SizedBox(height: 8),
-          Text(switch (layout.kind) {
-            ModKind.loose => 'Loose-file mod. Its files are copied into the game\'s override folder, and into '
-                'its modules, movies and lips folders when it has files for those. Music, sound and voice go '
-                'into the game\'s patch OBB, with the original kept in the app.',
-            ModKind.patcher => 'This mod uses an installer (a changes.ini). The app runs it on Apply, starting '
-                'from the game\'s base files, and copies what it makes into override.',
-            ModKind.unsupported => 'This archive has no files that the game loads.',
-          }),
-          if (layout.kind == ModKind.loose && layout.hasPatcher)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text('It also has an installer, which runs on Apply after its loose files are copied.'),
-            ),
+          Panel(
+            title: kindName,
+            icon: kindIcon,
+            children: [
+              Text(kindText),
+              if (layout.kind == ModKind.loose && layout.hasPatcher)
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text('It also has an installer, which runs on Apply after its loose files are copied.'),
+                ),
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                StatusPill(mod.enabled ? 'On' : 'Off', tone: mod.enabled ? Tone.good : Tone.info),
+                StatusPill('${files.length} files'),
+                if (installedHere > 0) StatusPill('$installedHere in the game', tone: Tone.good),
+              ]),
+              const SizedBox(height: 8),
+              Text('From ${mod.source.isEmpty ? 'an archive' : mod.source}', style: small),
+            ],
+          ),
           if (_options.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text('Install option', style: Theme.of(context).textTheme.titleMedium),
-            RadioGroup<String>(
-              groupValue: _options.any((o) => o.id == mod.patchOption) ? mod.patchOption : _options.first.id,
-              onChanged: _setOption,
+            const SectionTitle('Install option'),
+            Card(
+              child: RadioGroup<String>(
+                groupValue: _options.any((o) => o.id == mod.patchOption) ? mod.patchOption : _options.first.id,
+                onChanged: _setOption,
+                child: Column(
+                  children: [
+                    for (final o in _options)
+                      RadioListTile<String>(
+                        value: o.id,
+                        title: Text(o.name),
+                        subtitle: o.description.isEmpty ? null : Text(o.description),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          if (_log case final log?) ...[
+            SectionTitle(log.failed ? 'Last install failed' : 'Last install · ${log.optionName}'),
+            if (log.files.isNotEmpty)
+              Notice('Made ${log.files.length} files: ${log.files.join(', ')}', tone: log.failed ? Tone.bad : Tone.good),
+            for (final line in log.log)
+              if (line.level != PatchLevel.info)
+                Notice(line.text, tone: line.level == PatchLevel.error ? Tone.bad : Tone.warn),
+            ReportPanel(
+              title: 'Full installer log',
+              text: log.log.map((l) => l.toString()).join('\n'),
+              subject: '${mod.name} installer log',
+              maxHeight: 280,
+            ),
+          ],
+          if (layout.roots.length > 1) ...[
+            const SectionTitle('Folders to install'),
+            if (layout.needsChoice)
+              const Notice(
+                'Some folders have files with the same names, so they\'re probably options. Check the mod\'s readme '
+                'and pick the ones you want. If two picked folders share a file, the lower folder wins.',
+                tone: Tone.warn,
+              ),
+            Card(
               child: Column(
                 children: [
-                  for (final o in _options)
-                    RadioListTile<String>(
-                      value: o.id,
-                      title: Text(o.name),
-                      subtitle: o.description.isEmpty ? null : Text(o.description),
+                  for (final root in layout.roots)
+                    CheckboxListTile(
+                      value: mod.roots.contains(root),
+                      onChanged: (v) => _setRoot(root, v ?? false),
+                      title: Text(root.isEmpty ? '(top level)' : root),
+                      subtitle: Text('${mod.layout.installFilesFrom(mod.files, [root]).length} files'
+                          '${layout.collisions.values.any((d) => d.contains(root)) ? ' · overlaps another folder' : ''}'),
                     ),
                 ],
               ),
             ),
           ],
-          if (_log case final log?) ...[
-            const SizedBox(height: 16),
-            Text(log.failed ? 'Last install failed' : 'Last install (${log.optionName})',
-                style: Theme.of(context).textTheme.titleMedium),
-            if (log.files.isNotEmpty) Text('Made ${log.files.length} files: ${log.files.join(', ')}', style: small),
-            for (final line in log.log)
-              if (line.level != PatchLevel.info)
-                ListTile(
-                  dense: true,
-                  leading: Icon(line.level == PatchLevel.error ? Icons.error_outline : Icons.warning_amber, size: 18),
-                  title: Text(line.text),
-                ),
-            ExpansionTile(
-              title: const Text('Full log'),
+          if (lost.isNotEmpty || won.isNotEmpty) ...[
+            const SectionTitle('Conflicts'),
+            Card(
+              child: Column(
+                children: [
+                  for (final e in lost.entries)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.arrow_downward, size: 18, color: AppColors.warn),
+                      title: Text(e.key),
+                      subtitle: Text('Replaced by ${e.value.name}, which is lower in the list'),
+                    ),
+                  for (final e in won.entries)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.arrow_upward, size: 18, color: AppColors.good),
+                      title: Text(e.key),
+                      subtitle: Text('Replaces ${e.value.map((m) => m.name).join(', ')}'),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          SectionTitle('Files it installs (${files.length})'),
+          Card(
+            child: ExpansionTile(
+              title: Text(files.isEmpty ? 'No files' : 'Show all ${files.length} files'),
+              initiallyExpanded: files.length <= 8,
               children: [
-                for (final line in log.log) ListTile(dense: true, title: Text(line.toString(), style: small)),
+                for (final e in files)
+                  ListTile(
+                    dense: true,
+                    title: Text(e.key),
+                    subtitle: Text('${formatBytes(e.value.size)} · ${e.value.path}', style: small),
+                  ),
               ],
             ),
-          ],
-          if (installedHere > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text('$installedHere of its files are in the game now.'),
-            ),
-          if (layout.roots.length > 1) ...[
-            const SizedBox(height: 16),
-            Text('Folders to install', style: Theme.of(context).textTheme.titleMedium),
-            if (layout.needsChoice)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  'Some folders have files with the same names, so they\'re probably options. '
-                  'Check the mod\'s readme and pick the ones you want. If two picked folders share a file, '
-                  'the lower folder wins.',
-                  style: small,
-                ),
-              ),
-            for (final root in layout.roots)
-              CheckboxListTile(
-                value: mod.roots.contains(root),
-                onChanged: (v) => _setRoot(root, v ?? false),
-                title: Text(root.isEmpty ? '(top level)' : root),
-                subtitle: Text('${mod.layout.installFilesFrom(mod.files, [root]).length} files'
-                    '${layout.collisions.values.any((d) => d.contains(root)) ? ' · overlaps another folder' : ''}'),
-              ),
-          ],
-          if (lost.isNotEmpty || won.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text('Conflicts', style: Theme.of(context).textTheme.titleMedium),
-            for (final e in lost.entries)
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.arrow_downward, size: 18),
-                title: Text(e.key),
-                subtitle: Text('Replaced by ${e.value.name}, which is lower in the list'),
-              ),
-            for (final e in won.entries)
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.arrow_upward, size: 18),
-                title: Text(e.key),
-                subtitle: Text('Replaces ${e.value.map((m) => m.name).join(', ')}'),
-              ),
-          ],
-          const SizedBox(height: 16),
-          Text('Files it installs (${files.length})', style: Theme.of(context).textTheme.titleMedium),
-          for (final e in files)
-            ListTile(
-              dense: true,
-              title: Text(e.key),
-              subtitle: Text('${formatBytes(e.value.size)} · ${e.value.path}'),
-            ),
+          ),
           if (layout.skipped.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text('Not installed (${layout.skipped.length})', style: Theme.of(context).textTheme.titleMedium),
-            for (final path in layout.skipped.take(100))
-              ListTile(
-                dense: true,
-                title: Text(baseOf(path)),
-                subtitle: Text(skippedReasons[extOf(path)] ?? ''),
+            SectionTitle('Not installed (${layout.skipped.length})'),
+            Card(
+              child: ExpansionTile(
+                title: const Text('Files the game doesn\'t load'),
+                children: [
+                  for (final path in layout.skipped.take(100))
+                    ListTile(
+                      dense: true,
+                      title: Text(baseOf(path)),
+                      subtitle: Text(skippedReasons[extOf(path)] ?? '', style: small),
+                    ),
+                ],
               ),
+            ),
           ],
         ],
       ),

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'mods/mod_store.dart';
 import 'mods/profile.dart';
+import 'ui/theme.dart';
+import 'ui/widgets.dart';
 
 /// Saved mod setups. Switching profile changes the list; Apply changes the
 /// game.
@@ -43,9 +45,7 @@ class _ProfilesPageState extends State<ProfilesPage> {
   Future<void> _use(Profile p) async {
     await store.useProfile(p);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Switched to ${p.name}. Tap Apply to game to install it.')),
-    );
+    showSnack(context, 'Switched to ${p.name}. Tap Apply to game to install it.');
     Navigator.pop(context);
   }
 
@@ -60,33 +60,43 @@ class _ProfilesPageState extends State<ProfilesPage> {
       appBar: AppBar(title: const Text('Profiles')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _saveCurrent,
-        icon: const Icon(Icons.save),
+        icon: const Icon(Icons.bookmark_add_outlined),
         label: const Text('Save current'),
       ),
       body: store.profiles.isEmpty
-          ? const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'A profile remembers which mods are on, their order and their options. '
+          ? const EmptyState(
+              icon: Icons.bookmarks_outlined,
+              title: 'No profiles yet',
+              text: 'A profile remembers which mods are on, their order and their options. '
                   'Save one to switch between setups later.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
             )
           : ListView(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 96),
               children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+                  child: Text('Tap a profile to switch to it, then tap Apply to game.',
+                      style: Theme.of(context).textTheme.bodySmall),
+                ),
                 for (final p in store.profiles)
                   Card(
                     child: ListTile(
+                      leading: const Icon(Icons.bookmark_outline, color: AppColors.gold),
                       title: Text(p.name),
                       subtitle: Text('${p.enabledCount} mods on'),
                       onTap: () => _use(p),
                       trailing: IconButton(
                         icon: const Icon(Icons.delete_outline),
                         tooltip: 'Delete',
-                        onPressed: () => _delete(p),
+                        onPressed: () async {
+                          if (await confirm(context,
+                              title: 'Delete ${p.name}?',
+                              text: 'This only deletes the saved setup. Your mods stay.',
+                              action: 'Delete',
+                              danger: true)) {
+                            await _delete(p);
+                          }
+                        },
                       ),
                     ),
                   ),

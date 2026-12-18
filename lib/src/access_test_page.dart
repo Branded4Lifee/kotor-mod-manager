@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'access_test.dart';
 import 'games.dart';
 import 'shizuku_bridge.dart';
+import 'ui/theme.dart';
+import 'ui/widgets.dart';
 
 /// Access test screen: Shizuku status, installed games, and the access test.
 class AccessTestPage extends StatefulWidget {
@@ -104,15 +106,8 @@ class _AccessTestPageState extends State<AccessTestPage> with WidgetsBindingObse
     }
   }
 
-  void _copyReport() {
-    final text = _log.map((l) => l.toString()).join('\n');
-    Clipboard.setData(ClipboardData(text: text));
-    _snack('Report copied. Paste it in the chat.');
-  }
-
   void _snack(String text) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    if (mounted) showSnack(context, text);
   }
 
   @override
@@ -127,10 +122,13 @@ class _AccessTestPageState extends State<AccessTestPage> with WidgetsBindingObse
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 32),
         children: [
-          const _Intro(),
-          if (_error != null) _Banner(text: _error!, color: Colors.red),
+          const Notice(
+            'This checks that the app can open each game\'s folder through Shizuku, write one small test file '
+            'there and delete it again, and see the game\'s OBB. Nothing else in the game is changed.',
+          ),
+          if (_error != null) Notice(_error!, tone: Tone.bad),
           _ShizukuCard(status: s, onGrant: _grant),
           for (final game in kotorGames)
             _GameCard(
@@ -139,41 +137,32 @@ class _AccessTestPageState extends State<AccessTestPage> with WidgetsBindingObse
               enabled: ready && !_busy,
               onTest: () => _runTest(game),
             ),
-          if (_busy) const Padding(padding: EdgeInsets.all(12), child: LinearProgressIndicator()),
-          if (_log.isNotEmpty) _LogCard(lines: _log, onCopy: _busy ? null : _copyReport),
+          if (_busy) const ProgressPanel(text: 'Testing access…'),
+          if (_log.isNotEmpty)
+            ReportPanel(
+              title: 'Access test report',
+              text: _log.map((l) => l.toString()).join('\n'),
+              subject: 'KOTOR access test report',
+              lines: [
+                for (final line in _log)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 1),
+                    child: Text(
+                      line.text,
+                      style: monoStyle.copyWith(
+                        color: switch (line.kind) {
+                          LineKind.pass => AppColors.good,
+                          LineKind.warn => AppColors.warn,
+                          LineKind.fail => AppColors.bad,
+                          LineKind.info => null,
+                        },
+                      ),
+                    ),
+                  ),
+              ],
+            ),
         ],
       ),
-    );
-  }
-}
-
-class _Intro extends StatelessWidget {
-  const _Intro();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.fromLTRB(4, 4, 4, 12),
-      child: Text(
-        'This checks that the app can open each game\'s folder through Shizuku, '
-        'write one small test file there and delete it again, and see the game\'s OBB. '
-        'Nothing else in the game is changed.',
-      ),
-    );
-  }
-}
-
-class _Banner extends StatelessWidget {
-  const _Banner({required this.text, required this.color});
-
-  final String text;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      color: color.withValues(alpha: 0.2),
-      child: Padding(padding: const EdgeInsets.all(12), child: Text(text)),
     );
   }
 }
@@ -209,20 +198,14 @@ class _ShizukuCard extends StatelessWidget {
         action = FilledButton(onPressed: onGrant, child: const Text('Allow Shizuku access'));
       }
     }
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Shizuku', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            ...rows,
-            if (help != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(help)),
-            if (action != null) Padding(padding: const EdgeInsets.only(top: 8), child: action),
-          ],
-        ),
-      ),
+    return Panel(
+      title: 'Shizuku',
+      icon: Icons.admin_panel_settings_outlined,
+      children: [
+        ...rows,
+        if (help != null) Notice(help, tone: Tone.warn),
+        if (action != null) Padding(padding: const EdgeInsets.only(top: 8), child: action),
+      ],
     );
   }
 
@@ -231,9 +214,10 @@ class _ShizukuCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
         children: [
-          Icon(good ? Icons.check_circle : Icons.cancel, size: 18, color: good ? Colors.green : Colors.redAccent),
-          const SizedBox(width: 8),
-          Text('$label: '),
+          Icon(good ? Icons.check_circle_rounded : Icons.cancel_rounded,
+              size: 18, color: good ? AppColors.good : AppColors.bad),
+          const SizedBox(width: 10),
+          SizedBox(width: 120, child: Text(label, style: const TextStyle(color: AppColors.textDim))),
           Expanded(child: Text(value, overflow: TextOverflow.ellipsis)),
         ],
       ),
@@ -255,6 +239,8 @@ class _GameCard extends StatelessWidget {
     final subtitle = found.isEmpty ? 'Not detected' : 'Installed: ${found.first} (${installed[found.first]})';
     return Card(
       child: ListTile(
+        contentPadding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+        leading: const Icon(Icons.sports_esports_outlined, color: AppColors.gold),
         title: Text(game.title),
         subtitle: Text(subtitle),
         trailing: FilledButton.tonal(onPressed: enabled ? onTest : null, child: const Text('Run test')),
@@ -263,46 +249,3 @@ class _GameCard extends StatelessWidget {
   }
 }
 
-class _LogCard extends StatelessWidget {
-  const _LogCard({required this.lines, required this.onCopy});
-
-  final List<TestLine> lines;
-  final VoidCallback? onCopy;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(child: Text('Report', style: Theme.of(context).textTheme.titleMedium)),
-                TextButton.icon(onPressed: onCopy, icon: const Icon(Icons.copy), label: const Text('Copy')),
-              ],
-            ),
-            for (final line in lines)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 1),
-                child: Text(
-                  line.text,
-                  style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 12,
-                    color: switch (line.kind) {
-                      LineKind.pass => Colors.greenAccent,
-                      LineKind.warn => Colors.amberAccent,
-                      LineKind.fail => Colors.redAccent,
-                      LineKind.info => null,
-                    },
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
