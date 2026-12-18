@@ -4,7 +4,7 @@ Read this first when picking up the work. Keep it current: update it in the same
 
 ## Status (2026-12-18)
 
-- **Stage 1, access test: built, waiting for a run on a real phone.** The repo is public so GitHub Actions builds are free. The owner prefers Shizuku as the access method.
+- **Stage 1, access test: built (APK published 2026-12-18), waiting for a run on a real phone.** The repo is public so GitHub Actions builds are free. Build setup matches the Flutter 3.50 template: Gradle 9.5, AGP 9.3.1, Kotlin 2.4.20, Java 17.
 - The APK is built by GitHub Actions on every push to `main` and published as the **Latest test build** prerelease.
 - Nothing is confirmed on a device yet. The first report from the access test decides the details of stage 2.
 
@@ -68,3 +68,7 @@ Start once the stage 1 report shows read and write work.
 6. Persist the mod list (drift/SQLite) and add Riverpod when state grows.
 
 Stage 3 (load order, conflicts, backups) and stage 4 (TSLPatcher installs via PyKotor in Chaquopy) are described in `docs/plan.md`.
+
+## Build notes
+
+- Maven Central sometimes answers 429 (too many requests) during the Gradle download step. Rerunning the job fixes it.
