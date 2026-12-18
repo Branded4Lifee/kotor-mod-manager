@@ -5,6 +5,7 @@ import 'games.dart';
 import 'mods/folder_test.dart';
 import 'mods/game_tools.dart';
 import 'mods/mod_store.dart';
+import 'mods/obb_test.dart';
 import 'shizuku_bridge.dart';
 
 /// Puts test files in the game's music and modules folders so one play of
@@ -28,6 +29,8 @@ class _FolderTestPageState extends State<FolderTestPage> {
   String? _error;
   String? _done;
   String? _report;
+  bool _obbIn = false;
+  ObbTestResult? _obbResult;
 
   @override
   void initState() {
@@ -37,8 +40,17 @@ class _FolderTestPageState extends State<FolderTestPage> {
 
   Future<void> _reload() async {
     final list = await FolderTest(ShizukuBridge(), widget.store, widget.game, '').installed();
-    if (mounted) setState(() => _installed = list);
+    final obb = await ObbTest(ShizukuBridge(), widget.store, widget.game, '').current();
+    if (mounted) {
+      setState(() {
+        _installed = list;
+        _obbIn = obb != null;
+      });
+    }
   }
+
+  Future<void> _workObb(Future<void> Function(ObbTest test) action) =>
+      _work((t) => action(ObbTest(t.bridge, widget.store, widget.game, t.package)));
 
   Future<void> _work(Future<void> Function(FolderTest test) action) async {
     setState(() {
@@ -81,6 +93,46 @@ class _FolderTestPageState extends State<FolderTestPage> {
             'folders next to override, and this test shows whether the game reads them.',
           ),
           const SizedBox(height: 12),
+          Text('OBB music test', style: title),
+          const Text('The game ignored music and movies in its folders, so this test adds them to the patch OBB '
+              'instead. The original patch OBB is kept in this app first, and Put the original OBB back returns it.\n'
+              '• Music: a steady 20-second tone under the name of every music track.\n'
+              '• Movies: the legal notice under the name of the opening movie of a new game.\n'
+              'It needs free space for a copy of the patch OBB, and it takes a few minutes.\n\n'
+              'Then start KOTOR and listen to the main menu: normal music or the tone? Start a new game: does the '
+              'opening movie show the legal notice? Then come back and tap Put the original OBB back.'),
+          const SizedBox(height: 8),
+          if (!_busy) ...[
+            FilledButton(
+              onPressed: _obbIn
+                  ? null
+                  : () => _workObb((t) async {
+                        final res = await t.install(_say);
+                        setState(() => _obbResult = res);
+                      }),
+              child: const Text('Put test music in the OBB'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: !_obbIn
+                  ? null
+                  : () => _workObb((t) async {
+                        await t.restore(_say);
+                        setState(() {
+                          _obbResult = null;
+                          _done = 'The original patch OBB is back.';
+                        });
+                      }),
+              child: const Text('Put the original OBB back'),
+            ),
+          ],
+          if (_obbResult != null) ...[
+            Text('The tone went in for ${_obbResult!.musicFiles} music tracks'
+                '${_obbResult!.movie ? ', and the legal notice for the opening movie' : ''}.'),
+            for (final n in _obbResult!.notes) Text(n),
+          ],
+          const SizedBox(height: 16),
+          Text('Folder test', style: title),
           Text('What it does', style: title),
           const Text('• Music: every music track gets a steady tone in a STREAMMUSIC folder, and beeps under the '
               'same name in capitals. Which one you hear shows the spelling the game wants.\n'

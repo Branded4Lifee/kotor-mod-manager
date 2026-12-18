@@ -230,3 +230,21 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 - `gamePathOf(key)` in layout.dart spells stream folders in capitals for the installer and the check;
   install keys stay lowercase. Folder test 3: steady tone at `STREAMMUSIC/<obb name>`, beeps at
   `STREAMMUSIC/<NAME IN CAPITALS>`; legal.bik copied over `movies/aspyr.bik` and `MOVIES/biologo.bik`.
+
+## Folder test 3 result and the OBB music test
+
+- Shared storage is case-insensitive: files/STREAMMUSIC and files/streammusic are one folder, so
+  `gamePathOf` capitals change nothing. With tones and movies confirmed in the folders, KOTOR played
+  normal music and normal logos. Stream music, sounds, voice and movies come only from the OBB.
+  Modules (files/modules) do load.
+- With the user's yes, an OBB test was added (`lib/src/mods/obb_test.dart`, page: Game folder test):
+  - the original patch OBB is copied into the app (`<app>/obb_test/<game>/`), the restore record is
+    written, then a copy gets a 20 s tone (8-bit mono 22050 Hz, fmt 18 + fact, like the game's music)
+    under every `streammusic/*.wav` name from the main OBB, and legal.bik under `movies/01a.bik`
+    (only in the main OBB), and replaces the patch OBB;
+  - "Put the original OBB back" copies the kept original back and checks its size.
+- `lib/src/mods/zip_append.dart`: our own stored-entry zip appender. Writes new entries where the old
+  central directory was, rewrites the directory and end record, skips names already present
+  (case-insensitive), refuses zip64.
+- Next: if the tone plays, music/sound/voice/movie mods install by adding entries to the patch OBB
+  (with the kept original for uninstall); otherwise those mod types stay skipped.
