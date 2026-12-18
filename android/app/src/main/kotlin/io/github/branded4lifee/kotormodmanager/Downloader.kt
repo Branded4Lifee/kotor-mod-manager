@@ -8,7 +8,13 @@ import java.net.URL
 /** Downloads a mod archive to the app's cache, over HTTPS only. */
 object Downloader {
 
-    fun download(context: Context, url: String, name: String, progress: (Long, Long) -> Unit): File {
+    fun download(
+        context: Context,
+        url: String,
+        name: String,
+        cancelled: () -> Boolean = { false },
+        progress: (Long, Long) -> Unit,
+    ): File {
         require(url.startsWith("https://")) { "Only secure (https) downloads are allowed" }
         // Keep only a plain file name, so a name can't point outside the cache folder.
         val safe = name.substringAfterLast('/').substringAfterLast('\\')
@@ -46,6 +52,7 @@ object Downloader {
                 out.outputStream().use { output ->
                     val buffer = ByteArray(1 shl 16)
                     while (true) {
+                        if (cancelled()) throw DownloadService.CancelledException()
                         val n = input.read(buffer)
                         if (n < 0) break
                         output.write(buffer, 0, n)

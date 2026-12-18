@@ -1,3 +1,6 @@
+import 'package:kotor_mod_manager/src/shizuku_bridge.dart';
+import 'package:kotor_mod_manager/src/mods/mod_store.dart';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -131,6 +134,36 @@ void main() {
     const info = NexusModInfo(modId: 1, name: 'Better Robes', version: '1', author: '');
     expect(nexusModName(info, _file(1, 'MAIN').copyName('Better Robes')), 'Better Robes');
     expect(nexusModName(info, _file(1, 'OPTIONAL').copyName('Black variant')), 'Better Robes: Black variant');
+  });
+
+  test('a download that finished in the background is added with its saved details', () async {
+    final dir = await Directory.systemTemp.createTemp('nexusdl');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = ModStore(dir.path);
+    final old = _mod('old', nexus: const NexusSource(modId: 5, fileId: 1));
+    old.enabled = true;
+    await store.add(old);
+    final archive = ImportedArchive({
+      'id': 'new1',
+      'name': 'robes',
+      'source': 'robes.zip',
+      'files': [
+        {'path': 'Override/a.tga', 'size': 3, 'sha1': 'x'},
+      ],
+    });
+    final meta = jsonEncode({
+      'name': 'Better Robes',
+      'nexus': const NexusSource(modId: 5, fileId: 2, version: '2').toJson(),
+      'replacing': 'old',
+    });
+    final mod = await NexusDownloads.addDownloaded(store, archive, meta);
+    expect(store.mods.single.id, 'new1');
+    expect(mod.name, 'Better Robes');
+    expect(mod.nexus!.fileId, 2);
+    expect(mod.enabled, isTrue);
+    final plain = await NexusDownloads.addDownloaded(store, ImportedArchive({...archive.raw, 'id': 'n2'}), null);
+    expect(plain.name, 'robes');
+    expect(store.mods.length, 2);
   });
 }
 

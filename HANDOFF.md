@@ -429,3 +429,9 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - ModArchive.kt `openInner`: .zip/.7z/.rar inside a mod are opened into a folder of the same name (3 levels), the inner archive removed; one that fails stays.
 - UI: mod page "Changes for the phone"; Apply result "Converted for the phone".
 - Unproven on the phone: the TGA row order for converted textures (if a converted texture shows upside down, flip rows in `TpcImage.toTga`), TGA cube maps, and whether the phone could read .tpc itself. Models (.mdl/.mdx) are installed as they are.
+
+### Downloads keep going in the background (Dec 18)
+- `DownloadService.kt`: foreground service (type dataSync, permission FOREGROUND_SERVICE_DATA_SYNC) that runs `Downloader.download` then `ModArchive.importArchive`, one at a time. The notification shows size, total, speed and "n more waiting", with a Cancel button (`Downloader` checks a cancelled flag). Done and failed downloads get their own notification.
+- MainActivity `downloadAndImport` (args url, name, meta) starts it and answers when it ends; `onDestroy` calls `DownloadService.detach()`, so a result with no screen left is saved in `files/finished-downloads.json`. `takeFinishedDownloads` hands those out once; `NexusDownloads.collectFinished` adds them on the next start (mods page `_load`). Meta = name, Nexus source, id of the mod it replaces.
+- Android 13+ is asked for notifications the first time a download starts.
+- Untested on the phone.

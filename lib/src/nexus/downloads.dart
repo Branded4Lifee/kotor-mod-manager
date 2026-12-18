@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../mods/mod.dart';
 import '../mods/mod_store.dart';
 import '../shizuku_bridge.dart';
@@ -36,12 +38,26 @@ class NexusDownloads {
   }) async {
     final links = await client.downloadLinks(info.modId, file.fileId, key: key, expires: expires);
     if (links.isEmpty) throw const NexusException('Nexus Mods gave no download address for this file.');
-    final archive = await bridge.downloadAndImport(links.first, file.fileName);
+    final source = NexusSource(modId: info.modId, fileId: file.fileId, version: file.version, fileName: file.fileName);
+    final meta = jsonEncode({
+      'name': nexusModName(info, file),
+      'nexus': source.toJson(),
+      if (replacing != null) 'replacing': replacing.id,
+    });
+    final archive = await bridge.downloadAndImport(links.first, file.fileName, meta: meta);
+    return addDownloaded(store, archive, meta);
+  }
+
+  /// Adds a downloaded archive with the details it was started with
+  /// (name, Nexus file, mod it replaces).
+  static Future<Mod> addDownloaded(ModStore store, ImportedArchive archive, String? meta) async {
+    final m = meta == null ? const <String, dynamic>{} : jsonDecode(meta) as Map<String, dynamic>;
     final mod = modFromArchive(
       archive,
-      name: nexusModName(info, file),
-      nexus: NexusSource(modId: info.modId, fileId: file.fileId, version: file.version, fileName: file.fileName),
+      name: m['name'] as String?,
+      nexus: m['nexus'] is Map ? NexusSource.fromJson(Map<String, dynamic>.from(m['nexus'] as Map)) : null,
     );
+    final replacing = store.mods.where((x) => x.id == m['replacing']).firstOrNull;
     if (replacing != null) {
       mod.enabled = replacing.enabled && mod.installable;
       await store.replace(replacing, mod);
@@ -49,6 +65,15 @@ class NexusDownloads {
       await store.add(mod);
     }
     return mod;
+  }
+
+  /// Adds downloads that finished while the app was closed. Returns their names.
+  static Future<List<String>> collectFinished(ShizukuBridge bridge, ModStore store) async {
+    final names = <String>[];
+    for (final f in await bridge.takeFinishedDownloads()) {
+      names.add((await addDownloaded(store, f.archive, f.meta)).name);
+    }
+    return names;
   }
 }
 

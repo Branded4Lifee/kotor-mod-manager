@@ -215,9 +215,22 @@ class ShizukuBridge {
   Future<ImportedArchive> importUri(String uri) async =>
       ImportedArchive((await _channel.invokeMapMethod<String, dynamic>('importUri', {'uri': uri}))!);
 
-  /// Downloads an archive over https, then extracts it like [importArchive].
-  Future<ImportedArchive> downloadAndImport(String url, String name) async => ImportedArchive(
-      (await _channel.invokeMapMethod<String, dynamic>('downloadAndImport', {'url': url, 'name': name}))!);
+  /// Downloads an archive over https in the background service (with a
+  /// progress notification), then extracts it like [importArchive]. [meta]
+  /// is kept with the result in case the app's screen closes first; see
+  /// [takeFinishedDownloads].
+  Future<ImportedArchive> downloadAndImport(String url, String name, {String? meta}) async => ImportedArchive(
+      (await _channel.invokeMapMethod<String, dynamic>('downloadAndImport', {'url': url, 'name': name, 'meta': meta}))!);
+
+  /// Downloads that finished while the app's screen was closed, each with
+  /// the meta text it was started with. Each is handed out once.
+  Future<List<({String? meta, ImportedArchive archive})>> takeFinishedDownloads() async {
+    final text = await _channel.invokeMethod<String>('takeFinishedDownloads') ?? '[]';
+    return [
+      for (final e in (jsonDecode(text) as List).cast<Map<String, dynamic>>())
+        (meta: e['meta'] as String?, archive: ImportedArchive(Map<String, dynamic>.from(e['archive'] as Map))),
+    ];
+  }
 
   /// Download progress as (bytes done, bytes in all; 0 when unknown).
   static final downloadProgress = StreamController<(int, int)>.broadcast();

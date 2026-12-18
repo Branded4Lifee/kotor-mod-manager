@@ -122,6 +122,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        DownloadService.detach()
         Shizuku.removeRequestPermissionResultListener(permissionListener)
         if (fileService != null && fileService !is HelperClient) {
             runCatching { Shizuku.unbindUserService(serviceArgs, connection, true) }
@@ -290,18 +291,23 @@ class MainActivity : FlutterActivity() {
             "downloadAndImport" -> {
                 val url = call.argument<String>("url")
                 val name = call.argument<String>("name") ?: "mod.zip"
-                if (url == null) result.error("BAD_ARGS", "url is required", null)
-                else importIn(result) {
-                    val file = Downloader.download(applicationContext, url, name) { done, total ->
-                        mainHandler.post { channel?.invokeMethod("downloadProgress", mapOf("done" to done, "total" to total)) }
+                val meta = call.argument<String>("meta")
+                if (url == null || !url.startsWith("https://")) {
+                    result.error("BAD_ARGS", "A secure (https) address is required", null)
+                } else {
+                    askNotifications()
+                    DownloadService.progressListener = { done, total ->
+                        channel?.invokeMethod("downloadProgress", mapOf("done" to done, "total" to total))
                     }
-                    try {
-                        ModArchive.importArchive(applicationContext, Uri.fromFile(file))
-                    } finally {
-                        file.delete()
+                    DownloadService.start(applicationContext, url, name, meta) { outcome ->
+                        outcome.fold(
+                            onSuccess = { result.success(it) },
+                            onFailure = { result.error("IMPORT_FAILED", it.message ?: it.javaClass.simpleName, null) },
+                        )
                     }
                 }
             }
+            "takeFinishedDownloads" -> background(result) { DownloadService.takeFinished(applicationContext) }
             "openUrl" -> {
                 val url = call.argument<String>("url") ?: ""
                 if (!url.startsWith("https://")) {
@@ -315,6 +321,15 @@ class MainActivity : FlutterActivity() {
             }
             "privateDir" -> result.success(noBackupFilesDir.absolutePath)
             else -> result.notImplemented()
+        }
+    }
+
+    /** Download progress shows in a notification; Android 13 and later ask first. */
+    private fun askNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), DOWNLOAD_NOTIFY_REQUEST)
         }
     }
 
@@ -573,6 +588,7 @@ class MainActivity : FlutterActivity() {
         private const val PERMISSION_REQUEST = 4201
         private const val IMPORT_REQUEST = 4202
         private const val NOTIFY_REQUEST = 4203
+        private const val DOWNLOAD_NOTIFY_REQUEST = 4204
         private const val SERVICE_VERSION = 5
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
     }

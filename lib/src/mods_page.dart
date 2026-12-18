@@ -93,6 +93,9 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
       await nexus.load();
       _nexus = nexus;
       await _refreshStatus();
+      // Downloads that finished while the app was closed.
+      final finished = await NexusDownloads.collectFinished(_bridge, store);
+      if (finished.isNotEmpty) _snack('Downloaded while you were away: ${finished.join(', ')}');
       await _replan();
       await _takeIncoming();
     } catch (e) {
