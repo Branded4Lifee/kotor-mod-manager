@@ -43,9 +43,10 @@ void main() {
 
   test('separate folders without overlap are all used', () {
     final m = mod('s', [f('Textures/a.tga'), f('Models/b.mdl'), f('Models/b.mdx'), f('Movies/c.bik')]);
-    expect(m.roots, ['Models', 'Textures']);
-    expect(m.installFiles.length, 3);
-    expect(m.layout.skipped, ['Movies/c.bik']);
+    expect(m.roots, ['', 'Models', 'Textures']);
+    expect(m.installFiles.length, 4);
+    expect(m.installFiles['movies/c.bik']!.path, 'Movies/c.bik');
+    expect(m.layout.skipped, isEmpty);
   });
 
   test('macOS junk folders are ignored', () {
@@ -110,5 +111,57 @@ void main() {
     expect(a.enabled, isTrue);
     expect(b.roots, ['B']);
     expect(c.enabled, isFalse);
+  });
+
+  test('module, movie, music, voice and lip files go to their own folders', () {
+    final m = mod('area', [
+      f('New Area/Modules/myarea.mod'),
+      f('New Area/Modules/myarea_s.rim'),
+      f('New Area/Override/plc_x.utp'),
+      f('New Area/StreamMusic/mus_area.wav'),
+      f('New Area/StreamWaves/end_m01aa/end_trask01_0.wav'),
+      f('New Area/Lips/myarea_loc.mod'),
+      f('New Area/Movies/intro.bik'),
+      f('extra.bik'),
+      f('loose.rim'),
+      f('Readme.txt'),
+    ]);
+    expect(m.layout.kind, ModKind.loose);
+    expect(m.installFiles.keys, unorderedEquals([
+      'modules/myarea.mod',
+      'modules/myarea_s.rim',
+      'plc_x.utp',
+      'streammusic/mus_area.wav',
+      'streamwaves/end_m01aa/end_trask01_0.wav',
+      'lips/myarea_loc.mod',
+      'movies/intro.bik',
+      'movies/extra.bik',
+      'modules/loose.rim',
+    ]));
+    expect(m.layout.needsChoice, isFalse);
+    expect(folderOfKey('plc_x.utp'), 'override');
+    expect(folderOfKey('modules/myarea.mod'), 'modules');
+  });
+
+  test('a wav outside a sound folder still goes to override', () {
+    expect(destinationOf('Mod/Override/sound.wav')?.key, 'sound.wav');
+    expect(destinationOf('Mod/sound.wav')?.key, 'sound.wav');
+    expect(destinationOf('Mod/StreamSounds/x.wav')?.key, 'streamsounds/x.wav');
+    expect(destinationOf('Mod/StreamMusic/x.txt'), isNull);
+    expect(destinationOf('Mod/tslpatchdata/x.mod'), isNull);
+  });
+
+  test('two option folders with the same module need a choice', () {
+    final m = mod('o', [f('Option A/Modules/x.mod'), f('Option B/Modules/x.mod')]);
+    expect(m.layout.roots, ['Option A', 'Option B']);
+    expect(m.layout.needsChoice, isTrue);
+    m.roots = ['Option B'];
+    expect(m.installFiles['modules/x.mod']!.path, 'Option B/Modules/x.mod');
+  });
+
+  test('plan keeps folder files apart from override files', () {
+    final a = mod('a', [f('Modules/x.mod'), f('Override/x.mod.txt'), f('Override/a.tga')]);
+    final plan = SyncPlan.build([a], {});
+    expect(plan.copies.map((w) => w.name), ['a.tga', 'modules/x.mod']);
   });
 }

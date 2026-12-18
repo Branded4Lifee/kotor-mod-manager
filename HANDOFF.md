@@ -186,3 +186,24 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 - Several installer folders in one archive (each with changes.ini or namespaces.ini) become install options (`Mod.installerDirs`, `PatchOption.root`, ids are `folder|option`).
 - Tests: 65 pass.
 - Still open: mods that ship whole modules (.mod/.rim) or files for streamwaves/movies need proof of where the Android game reads them.
+
+## New areas, music, sound, voice, movies and lip-sync
+- Install keys: a bare lower-case name still means override (old install records keep working). Other
+  folders use a path under the game's files folder: `modules/x.mod`, `lips/x_loc.mod`, `movies/x.bik`,
+  `streammusic/x.wav`, `streamsounds/...`, `streamwaves/<sub>/x.wav`, `streamvoice/...`.
+- `layout.dart`: `destinationOf(path)` picks the folder from a folder name in the archive path (last
+  match wins; `override` stops the search), else by type (.mod/.rim/.erf to modules, .bik to movies),
+  else override. Its root is the archive folder above the data folder, so option folders still work.
+  `dataFolders` lists the types each folder takes; `folderOfKey(key)` names the folder.
+- Installer, check and backups use `files/<key>` for keys with a `/`; folders are made first.
+- Patcher: InstallList to lips, movies and the stream folders goes to `PatchResult.folders`; modules the
+  mod ships or makes are now installed (`modules/<name>` keys). A module an earlier mod installed is
+  changed in place, as the PC installers do.
+- Mods imported before this build keep their saved folder picks, so a new folder such as the top level
+  for `Movies/` stays off until it's ticked in the mod's details (or the mod is added again).
+- Game folder test (menu): writes a 2 s 440 Hz tone under every OBB `streammusic/*.wav` name and copies
+  `end_m01aa.rim`/`end_m01aa_s.rim` from the OBB into `files/modules` with every dialog line set to a
+  test line. Only new files are written; the record is `<app>/folder_test/<game>.json`; Remove deletes
+  them when the size still matches. It warns when override holds one of the dialogs.
+- Not yet known on the phone: whether the game reads any of these folders from `files/`. The folder test
+  answers that for music (and so likely the other stream folders) and modules. Movies aren't tested.

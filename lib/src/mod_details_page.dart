@@ -115,10 +115,11 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
           Text('From ${mod.source.isEmpty ? 'an archive' : mod.source}', style: small),
           const SizedBox(height: 8),
           Text(switch (layout.kind) {
-            ModKind.loose => 'Loose-file mod. Its files are copied into the game\'s override folder.',
+            ModKind.loose => 'Loose-file mod. Its files are copied into the game\'s override folder, and into '
+                'its modules, movies, music, sound and lips folders when it has files for those.',
             ModKind.patcher => 'This mod uses an installer (a changes.ini). The app runs it on Apply, starting '
                 'from the game\'s base files, and copies what it makes into override.',
-            ModKind.unsupported => 'This archive has no files that the game loads from the override folder.',
+            ModKind.unsupported => 'This archive has no files that the game loads.',
           }),
           if (layout.kind == ModKind.loose && layout.hasPatcher)
             const Padding(

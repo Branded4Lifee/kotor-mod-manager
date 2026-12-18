@@ -60,6 +60,10 @@ class Installer {
       }
     }
     final plan = SyncPlan.build(store.mods, installed, patched: patched);
+    final files = filesDir(storageRoots.first, package);
+    // A bare name goes to override; `modules/x.mod`, `streammusic/y.wav`
+    // and so on go to that folder under the game's files folder.
+    String pathOf(String key) => key.contains('/') ? '$files/$key' : '$folder/$key';
     final total = plan.deletes.length + plan.copies.length;
     var done = 0;
 
@@ -78,15 +82,22 @@ class Installer {
       await store.saveInstalled(game.id, installed);
     }
 
-    if (total > 0 && !await bridge.mkdirs(folder)) {
-      result.problems.add('Could not create $folder');
-      return result;
+    final dirs = {
+      if (total > 0) folder,
+      for (final w in plan.copies)
+        if (w.name.contains('/')) pathOf(w.name).substring(0, pathOf(w.name).lastIndexOf('/')),
+    };
+    for (final d in dirs) {
+      if (!await bridge.mkdirs(d)) {
+        result.problems.add('Could not create $d');
+        return result;
+      }
     }
 
     for (final name in plan.deletes) {
       await step('Removing $name', () async {
         final record = installed[name]!;
-        final path = '$folder/$name';
+        final path = pathOf(name);
         final stat = await bridge.stat(path);
         if (stat['exists'] == true) {
           if ((stat['size'] as num).toInt() != record.size) {
@@ -111,12 +122,14 @@ class Installer {
 
     for (final w in plan.copies) {
       await step('Copying ${w.name}', () async {
-        final path = '$folder/${w.name}';
+        final path = pathOf(w.name);
         var backedUp = installed[w.name]?.backedUp ?? false;
         if (installed[w.name] == null) {
           final stat = await bridge.stat(path);
           if (stat['exists'] == true) {
-            await bridge.copyOut(path, store.backupPath(game.id, w.name));
+            final backup = File(store.backupPath(game.id, w.name));
+            await backup.parent.create(recursive: true);
+            await bridge.copyOut(path, backup.path);
             backedUp = true;
           }
         }

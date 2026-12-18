@@ -1,0 +1,142 @@
+import 'package:flutter/material.dart';
+
+import 'games.dart';
+import 'mods/folder_test.dart';
+import 'mods/game_tools.dart';
+import 'mods/mod_store.dart';
+import 'shizuku_bridge.dart';
+
+/// Puts test files in the game's music and modules folders so one play of
+/// the game shows which folders it reads, then removes them.
+class FolderTestPage extends StatefulWidget {
+  const FolderTestPage({super.key, required this.store, required this.game, required this.tools});
+
+  final ModStore store;
+  final KotorGame game;
+  final Future<GameTools?> Function() tools;
+
+  @override
+  State<FolderTestPage> createState() => _FolderTestPageState();
+}
+
+class _FolderTestPageState extends State<FolderTestPage> {
+  List<String> _installed = const [];
+  FolderTestResult? _result;
+  bool _busy = false;
+  String? _progress;
+  String? _error;
+  String? _done;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    final list = await FolderTest(ShizukuBridge(), widget.store, widget.game, '').installed();
+    if (mounted) setState(() => _installed = list);
+  }
+
+  Future<void> _work(Future<void> Function(FolderTest test) action) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _done = null;
+    });
+    try {
+      final tools = await widget.tools();
+      if (tools == null) return;
+      await action(FolderTest(tools.bridge, widget.store, widget.game, tools.package));
+    } on Exception catch (e) {
+      _error = '$e';
+    } finally {
+      await _reload();
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _progress = null;
+        });
+      }
+    }
+  }
+
+  void _say(String m) {
+    if (mounted) setState(() => _progress = m);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = _result;
+    final title = Theme.of(context).textTheme.titleMedium;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Game folder test')),
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          const Text(
+            'The Android game keeps its areas, music, sounds and movies inside the OBB. Mods for those go into '
+            'folders next to override, and this test shows whether the game reads them.',
+          ),
+          const SizedBox(height: 12),
+          Text('What it does', style: title),
+          const Text('• Music: every music track gets a soft steady tone in its place.\n'
+              '• Areas: a copy of the Endar Spire module goes into the modules folder, with every dialog line '
+              'changed to "${FolderTest.testLine}".\n'
+              'Only new files are written, and Remove test files takes them out again.'),
+          const SizedBox(height: 12),
+          Text('Then', style: title),
+          const Text('1. Start KOTOR. If the main menu plays a steady tone instead of music, the music folder works.\n'
+              '2. Start a new game. When Trask talks, his lines show the test line if the modules folder works.\n'
+              '3. Come back here and tap Remove test files. Your saves aren\'t touched, but don\'t keep playing '
+              'with the test files in place.'),
+          const SizedBox(height: 16),
+          if (_busy) ...[
+            const LinearProgressIndicator(),
+            if (_progress != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_progress!)),
+          ] else ...[
+            FilledButton(
+              onPressed: () => _work((t) async {
+                final res = await t.install(_say);
+                setState(() => _result = res);
+              }),
+              child: const Text('Put test files in'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: _installed.isEmpty
+                  ? null
+                  : () => _work((t) async {
+                        final n = await t.remove(_say);
+                        setState(() {
+                          _result = null;
+                          _done = 'Removed $n test files.';
+                        });
+                      }),
+              child: Text('Remove test files (${_installed.length})'),
+            ),
+          ],
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ),
+          if (_done != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_done!)),
+          if (r != null) ...[
+            const SizedBox(height: 16),
+            Text('Result', style: title),
+            Text('${r.written.length} test files written: the tone for ${r.musicFiles} music tracks, and '
+                '${r.dialogs.length} dialogs changed.'),
+            if (r.hidden.isNotEmpty)
+              Text(
+                'These dialogs are also in override, which the game reads first, so they won\'t show the test '
+                'line: ${r.hidden.join(', ')}. Switch off mods that change them and Apply, then try again.',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            for (final n in r.notes) Text(n),
+          ],
+        ],
+      ),
+    );
+  }
+}

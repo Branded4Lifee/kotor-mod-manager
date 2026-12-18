@@ -5,6 +5,7 @@ import 'access_test_page.dart';
 import 'games.dart';
 import 'mod_details_page.dart';
 import 'base_files_page.dart';
+import 'folder_test_page.dart';
 import 'conflicts_page.dart';
 import 'mods/game_tools.dart';
 import 'mods/installer.dart';
@@ -143,7 +144,7 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
           ModKind.loose when mod.roots.isEmpty => '${mod.name} has options. Open it to choose.',
           ModKind.loose => 'Added ${mod.name}. Switch it on, then tap Apply to game to install it.',
           ModKind.patcher => 'Added ${mod.name}. Switch it on, then tap Apply to game to run its installer.',
-          ModKind.unsupported => '${mod.name} has no files the game loads from override.',
+          ModKind.unsupported => '${mod.name} has no files the game loads.',
         });
       });
 
@@ -332,6 +333,8 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
                   _openPage(SaveBackupsPage(store: store!, game: _game, tools: _tools));
                 case 'base':
                   _openPage(BaseFilesPage(store: store!, game: _game, tools: _tools));
+                case 'folders':
+                  _openPage(FolderTestPage(store: store!, game: _game, tools: _tools));
                 case 'test':
                   _openPage(const AccessTestPage());
                 case 'removeAll':
@@ -344,6 +347,7 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
                 const PopupMenuItem(value: 'conflicts', child: Text('Conflicts')),
               const PopupMenuItem(value: 'saves', child: Text('Save backups')),
               const PopupMenuItem(value: 'base', child: Text('Base game files')),
+              const PopupMenuItem(value: 'folders', child: Text('Game folder test')),
               if (_installed.isNotEmpty)
                 const PopupMenuItem(value: 'check', child: Text('Check installed files')),
               if (_installed.isNotEmpty)

@@ -61,6 +61,11 @@ class PatchResult {
   /// New or changed module archives (`modules/<name>`), by lower-case name.
   final modules = <String, Uint8List>{};
 
+  /// Files for the game's other data folders (lips, movies, streammusic,
+  /// streamsounds, streamwaves, streamvoice), by lower-case path such as
+  /// `streammusic/mus_area_a.wav`.
+  final folders = <String, Uint8List>{};
+
   /// The changed dialog.tlk, when the mod added lines.
   Tlk? tlk;
 
@@ -293,21 +298,38 @@ class Patcher {
       info('Put $name into $dest');
     } else if (dest == 'modules') {
       result.modules[name] = data;
+      _archives.remove(name);
       info('Installed module $name');
+    } else if (_dataFolders.contains(dest.split('/').first)) {
+      final key = '$dest/$name';
+      final exists = result.folders.containsKey(key) || await io.inOverride(key) != null;
+      if (exists && !replace) {
+        warn('$key is already installed; kept the existing file');
+        return;
+      }
+      result.folders[key] = data;
+      info('Installed $name into $dest');
     } else {
       warn('$name goes to the game\'s "$dest" folder, which is inside the OBB on the phone and can\'t be changed; skipped');
     }
   }
 
-  /// Whether [name] is a module the mod ships (or this run already made),
-  /// as opposed to one of the game's own modules.
+  static const _dataFolders = {'lips', 'movies', 'streammusic', 'streamsounds', 'streamwaves', 'streamvoice'};
+
+  /// Whether [name] is a module the mod ships, this run already made, or an
+  /// earlier mod installed, as opposed to one of the game's own modules.
   Future<bool> _modHasArchive(String name) async =>
-      _archives.containsKey(name) || result.modules.containsKey(name) || await io.modFile(name) != null;
+      _archives.containsKey(name) ||
+      result.modules.containsKey(name) ||
+      await io.inOverride('modules/$name') != null ||
+      await io.modFile(name) != null;
 
   Future<Erf> _archive(String name) async {
     final have = _archives[name];
     if (have != null) return have;
-    final bytes = result.modules[name] ?? await io.modFile(name);
+    // Like the PC installers: a module already installed (by an earlier
+    // mod) is changed in place; otherwise the mod's own copy is used.
+    final bytes = result.modules[name] ?? await io.inOverride('modules/$name') ?? await io.modFile(name);
     if (bytes == null) throw PatchError('$name is needed but isn\'t in the mod');
     return _archives[name] = Erf.read(bytes);
   }

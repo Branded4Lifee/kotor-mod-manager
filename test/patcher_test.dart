@@ -391,4 +391,45 @@ File0=a.tga
     expect(r.log.any((l) => l.level == PatchLevel.warning && l.text.contains('needed.2da')), isTrue);
     expect(r.override.keys, ['a.tga']);
   });
+
+  test('InstallList puts music, voice, movies and new modules in their folders', () async {
+    final io = MemIO()
+      ..mod['mus_new.wav'] = Uint8List.fromList([1])
+      ..mod['vo_1.wav'] = Uint8List.fromList([2])
+      ..mod['intro.bik'] = Uint8List.fromList([3])
+      ..mod['newarea.mod'] = Erf().write();
+    final r = await run('''
+[InstallList]
+install_folder0=StreamMusic
+install_folder1=StreamWaves\\end_m01aa
+install_folder2=Movies
+install_folder3=Modules
+[install_folder0]
+File0=mus_new.wav
+[install_folder1]
+File0=vo_1.wav
+[install_folder2]
+File0=intro.bik
+[install_folder3]
+File0=newarea.mod
+''', io);
+    expect(r.folders.keys, unorderedEquals(['streammusic/mus_new.wav', 'streamwaves/end_m01aa/vo_1.wav', 'movies/intro.bik']));
+    expect(r.modules.keys, ['newarea.mod']);
+    expect(r.override, isEmpty);
+  });
+
+  test('a module an earlier mod installed is changed in place', () async {
+    final earlier = Erf()..put(ResKey('old', ResType.fromExtension('utc')!), Uint8List.fromList([9]));
+    final io = MemIO()
+      ..overrideFiles['modules/newarea.mod'] = earlier.write()
+      ..mod['extra.uti'] = Uint8List.fromList([7]);
+    final r = await run('''
+[InstallList]
+install_folder0=Modules\\newarea.mod
+[install_folder0]
+File0=extra.uti
+''', io);
+    final out = Erf.read(r.modules['newarea.mod']!);
+    expect(out.entries.map((e) => e.key.fileName), unorderedEquals(['old.utc', 'extra.uti']));
+  });
 }

@@ -54,8 +54,15 @@ class GameTools {
         if (!e.isDir) onDisk[e.name.toLowerCase()] = e.size;
       }
     }
+    final files = filesDir(storageRoots.first, package);
     for (final entry in installed.entries.toList()) {
-      final size = onDisk[entry.key];
+      // Files in modules, movies, streammusic and the other folders are
+      // looked up one by one; override is listed once.
+      int? size = onDisk[entry.key];
+      if (entry.key.contains('/')) {
+        final st = await bridge.stat('$files/${entry.key}');
+        size = st['exists'] == true ? (st['size'] as num).toInt() : null;
+      }
       if (size == null) {
         result.missing.add(entry.key);
         installed[entry.key] = entry.value.copyWith(sha1: SyncPlan.missing);

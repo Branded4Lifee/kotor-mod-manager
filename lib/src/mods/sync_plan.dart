@@ -39,7 +39,8 @@ class InstalledFile {
 class WantedFile {
   const WantedFile(this.name, this.mod, this.file, {this.source});
 
-  /// Lowercase file name in the game folder.
+  /// Where the file goes: a lower-case name for override, or a path such
+  /// as `modules/x.mod` under the game's files folder.
   final String name;
   final Mod mod;
   final ModFile file;

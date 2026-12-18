@@ -13,11 +13,12 @@ import 'ini.dart';
 import 'namespaces.dart';
 import 'patcher.dart';
 
-/// A file an installer made, ready to copy into override.
+/// A file an installer made, ready to copy into the game.
 class PatchedFile {
   const PatchedFile(this.name, this.path, this.size, this.sha1);
 
-  /// Lower-case name in the game folder.
+  /// Lower-case name for override, or a path such as `modules/x.mod` for
+  /// the game's other folders.
   final String name;
 
   /// Where the file is in app storage.
@@ -35,7 +36,7 @@ class ModPatchRun {
   final files = <PatchedFile>[];
   final log = <PatchLog>[];
 
-  /// Module archives the mod changed. They are kept but not installed yet.
+  /// Module archives the mod made or changed; installed to modules.
   final modules = <String>[];
   final uncompiled = <String>[];
 
@@ -170,6 +171,7 @@ class PatchRunner {
     for (final mod in mods) {
       if (!mod.enabled || !mod.installable) continue;
       if (mod.hasLooseFiles) {
+        // Keys are override names or folder paths such as modules/x.mod.
         mod.installFiles.forEach((name, file) => current[name] = store.filePath(mod, file));
       }
       if (mod.patcherDir == null) continue;
@@ -198,13 +200,14 @@ class PatchRunner {
               'dialog.tlk goes into override. It isn\'t known yet whether the Android game reads it from there.'));
         }
         for (final e in result.modules.entries) {
-          final f = File('$dir/modules/${e.key}');
-          await f.parent.create(recursive: true);
-          await f.writeAsBytes(e.value);
+          final key = 'modules/${e.key}';
+          run.files.add(await _write(dir, key, e.value));
+          current[key] = '$dir/$key';
           run.modules.add(e.key);
         }
-        if (run.modules.isNotEmpty) {
-          run.log.add(PatchLevel.warning.line('Changed modules aren\'t installed yet: ${run.modules.join(', ')}'));
+        for (final e in result.folders.entries) {
+          run.files.add(await _write(dir, e.key, e.value));
+          current[e.key] = '$dir/${e.key}';
         }
         if (run.uncompiled.isNotEmpty) {
           run.log.add(PatchLevel.warning.line('Scripts that need compiling were skipped: ${run.uncompiled.join(', ')}'));
@@ -229,6 +232,7 @@ class PatchRunner {
 
   Future<PatchedFile> _write(String dir, String name, Uint8List bytes) async {
     final f = File('$dir/$name');
+    await f.parent.create(recursive: true);
     await f.writeAsBytes(bytes);
     return PatchedFile(name, f.path, bytes.length, sha1.convert(bytes).toString());
   }
