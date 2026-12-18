@@ -95,6 +95,20 @@ class ModStore {
     await save();
   }
 
+  /// Puts [next] where [old] was in the load order, then deletes the old
+  /// mod's extracted files. Used when a newer version is downloaded.
+  Future<void> replace(Mod old, Mod next) async {
+    final i = mods.indexWhere((m) => m.id == old.id);
+    if (i < 0) {
+      mods.add(next);
+    } else {
+      mods[i] = next;
+    }
+    await save();
+    final dir = Directory(modDir(old.id));
+    if (await dir.exists()) await dir.delete(recursive: true);
+  }
+
   /// Forgets the mod and deletes its extracted files. Files it put in the
   /// game stay until the next apply removes them.
   Future<void> remove(Mod mod) async {

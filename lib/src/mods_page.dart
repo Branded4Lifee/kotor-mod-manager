@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -17,6 +19,9 @@ import 'mods/mod_store.dart';
 import 'mods/sync_plan.dart';
 import 'profiles_page.dart';
 import 'save_backups_page.dart';
+import 'nexus/downloads.dart';
+import 'nexus/nexus.dart';
+import 'nexus_page.dart';
 import 'shizuku_bridge.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -35,6 +40,8 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
   final _game = kotorGames.firstWhere((g) => g.id == 'k1');
 
   ModStore? _store;
+  NexusAccount? _nexus;
+  StreamSubscription<(int, int)>? _progressSub;
   ShizukuStatus? _status;
   String? _package;
   String? _gameVersion;
@@ -51,11 +58,23 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    ShizukuBridge.listen(onIncoming: _takeIncoming);
+    _progressSub = ShizukuBridge.downloadProgress.stream.listen((p) {
+      if (!mounted || !_busy) return;
+      final (done, total) = p;
+      setState(() {
+        _progress = total > 0 ? done / total : null;
+        _progressText = total > 0
+            ? 'Downloading… ${formatBytes(done)} of ${formatBytes(total)}'
+            : 'Downloading… ${formatBytes(done)}';
+      });
+    });
     _load();
   }
 
   @override
   void dispose() {
+    _progressSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -70,8 +89,12 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
       final store = ModStore(await _bridge.appDir());
       await store.load();
       _store = store;
+      final nexus = NexusAccount(await _bridge.privateDir());
+      await nexus.load();
+      _nexus = nexus;
       await _refreshStatus();
       await _replan();
+      await _takeIncoming();
     } catch (e) {
       if (mounted) setState(() => _error = 'Could not load the mod list: $e');
     }
@@ -134,22 +157,125 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
   Future<void> _import() => _run('Importing…', (store) async {
         final archive = await _bridge.importArchive();
         if (archive == null) return;
-        final mod = Mod(
-          id: archive.id,
-          name: archive.name,
-          source: archive.source,
-          addedAt: DateTime.now().millisecondsSinceEpoch,
-          files: [for (final f in archive.files) ModFile.fromJson(f)],
-        );
-        mod.enabled = mod.installable;
-        await store.add(mod);
-        _snack(switch (mod.layout.kind) {
-          ModKind.loose when mod.roots.isEmpty => '${mod.name} has options. Open it to choose.',
-          ModKind.loose => 'Added ${mod.name}. Switch it on, then tap Apply to game to install it.',
-          ModKind.patcher => 'Added ${mod.name}. Switch it on, then tap Apply to game to run its installer.',
-          ModKind.unsupported => '${mod.name} has no files the game loads.',
-        });
+        await _added(store, modFromArchive(archive));
       });
+
+  Future<void> _added(ModStore store, Mod mod, {Mod? replacing}) async {
+    if (replacing != null) {
+      mod.enabled = replacing.enabled && mod.installable;
+      await store.replace(replacing, mod);
+    } else {
+      await store.add(mod);
+    }
+    _snack(switch (mod.layout.kind) {
+      _ when replacing != null => 'Updated ${mod.name}. Tap Apply to game to install the new version.',
+      ModKind.loose when mod.roots.isEmpty => '${mod.name} has options. Open it to choose.',
+      ModKind.loose => 'Added ${mod.name}. Switch it on, then tap Apply to game to install it.',
+      ModKind.patcher => 'Added ${mod.name}. Switch it on, then tap Apply to game to run its installer.',
+      ModKind.unsupported => '${mod.name} has no files the game loads.',
+    });
+  }
+
+  bool _takingIncoming = false;
+
+  /// Handles a Nexus "Mod manager download" link, or an archive another
+  /// app opened or shared with this one.
+  Future<void> _takeIncoming() async {
+    if (_store == null || _takingIncoming) return;
+    _takingIncoming = true;
+    try {
+      // Wait for any running job; the link or file stays queued on the Android side.
+      while (_busy) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        if (!mounted) return;
+      }
+      final incoming = await _bridge.takeIncoming();
+      if (incoming == null || !mounted) return;
+      if (incoming.uri != null) {
+        await _run('Importing…', (store) async => _added(store, modFromArchive(await _bridge.importUri(incoming.uri!))));
+      } else {
+        await _nexusLink(incoming.url!);
+      }
+    } finally {
+      _takingIncoming = false;
+    }
+  }
+
+  Future<void> _nexusLink(String url) async {
+    final link = NxmLink.parse(url);
+    final nexus = _nexus;
+    if (link == null) {
+      _snack('That Nexus link isn\'t a mod file link.');
+      return;
+    }
+    if (!link.isKotor1) {
+      _snack('That link is for another game. This app installs KOTOR 1 mods.');
+      return;
+    }
+    if (link.expiredAt(DateTime.now())) {
+      _snack('That download link has expired. Tap Mod manager download on Nexus Mods again.');
+      return;
+    }
+    if (nexus == null || !nexus.signedIn) {
+      _snack('Sign in to Nexus Mods first, then tap Mod manager download again.');
+      _openNexus();
+      return;
+    }
+    NexusModInfo? info;
+    NexusFileList? list;
+    await _run('Looking up the mod on Nexus Mods…', (store) async {
+      try {
+        info = await nexus.client!.mod(link.modId);
+        list = await nexus.client!.files(link.modId);
+      } on NexusException catch (e) {
+        _snack(e.message);
+      }
+    });
+    final mod = info, files = list, store = _store;
+    if (mod == null || files == null || store == null || !mounted) return;
+    final file = files.byId(link.fileId) ??
+        NexusFile(fileId: link.fileId, name: mod.name, version: '', fileName: '${mod.name}.zip', category: '', sizeKb: 0, uploaded: 0);
+    final older = olderVersionOf(store.mods, files, link.modId, link.fileId);
+    final already = store.mods.where((m) => m.nexus?.modId == link.modId && m.nexus?.fileId == link.fileId).firstOrNull;
+    final size = file.sizeKb > 0 ? ' (${formatBytes(file.sizeKb * 1024)})' : '';
+    final ok = await confirm(
+      context,
+      title: older != null ? 'Update ${older.name}?' : 'Download ${nexusModName(mod, file)}?',
+      text: [
+        'From Nexus Mods: ${file.name}${file.version.isEmpty ? '' : ' ${file.version}'}$size.',
+        if (older != null) 'It replaces the version you have, in the same place in your load order.',
+        if (already != null) 'You already have this file as ${already.name}. Downloading it again adds a second copy.',
+      ].join(' '),
+      action: older != null ? 'Update' : 'Download',
+    );
+    if (!ok) return;
+    await _run('Starting the download…', (store) async {
+      try {
+        final added = await NexusDownloads(_bridge, store, nexus.client!).download(
+          info: mod,
+          file: file,
+          key: link.key,
+          expires: link.expires,
+          replacing: older,
+        );
+        if (older != null) {
+          _snack('Updated ${added.name}. Tap Apply to game to install the new version.');
+        } else {
+          _snack(added.installable
+              ? 'Added ${added.name}. Tap Apply to game to install it.'
+              : '${added.name} was added, but has no files the game loads.');
+        }
+      } on NexusException catch (e) {
+        _snack(e.message);
+      }
+    });
+  }
+
+  void _openNexus() {
+    final store = _store, nexus = _nexus;
+    if (store == null || nexus == null) return;
+    _openPage(NexusPage(store: store, account: nexus));
+  }
 
   /// Makes sure the game's files can be reached: the app's own helper
   /// (turned on through Wireless debugging when it's paired), or Shizuku.
@@ -361,6 +487,8 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
           children: [
             const _DrawerHeader(),
             const SectionTitle('Mods', top: 8),
+            item(Icons.travel_explore, 'Get mods', ready && _nexus != null ? _openNexus : null,
+                sub: 'Nexus Mods sign-in, updates, Deadly Stream'),
             item(Icons.bookmarks_outlined, 'Profiles', ready ? () => _openPage(ProfilesPage(store: store)) : null,
                 sub: 'Saved mod setups'),
             if (plan != null && plan.conflicts.isNotEmpty)

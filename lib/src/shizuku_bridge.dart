@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -57,6 +58,16 @@ class FsException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// Something another app handed over: a Nexus "Mod manager download" link,
+/// or an archive opened or shared with this app.
+class Incoming {
+  const Incoming.nxm(String this.url) : uri = null;
+  const Incoming.file(String this.uri) : url = null;
+
+  final String? url;
+  final String? uri;
 }
 
 /// What [ShizukuBridge.importArchive] extracted.
@@ -177,6 +188,44 @@ class ShizukuBridge {
       (await _channel.invokeMethod<bool>('launchGame', {'package': package})) ?? false;
 
   Future<String> appDir() async => (await _channel.invokeMethod<String>('appDir'))!;
+
+  /// App storage that is never copied to cloud backups. The Nexus key lives here.
+  Future<String> privateDir() async => (await _channel.invokeMethod<String>('privateDir'))!;
+
+  /// Opens an https page in the browser.
+  Future<bool> openUrl(String url) async => (await _channel.invokeMethod<bool>('openUrl', {'url': url})) ?? false;
+
+  /// A Nexus link or an archive that another app sent, or null. Each is handed out once.
+  Future<Incoming?> takeIncoming() async {
+    final raw = await _channel.invokeMapMethod<String, String>('takeIncoming');
+    if (raw == null) return null;
+    return raw['kind'] == 'nxm' ? Incoming.nxm(raw['url']!) : Incoming.file(raw['uri']!);
+  }
+
+  /// Extracts an archive another app opened or shared with this one.
+  Future<ImportedArchive> importUri(String uri) async =>
+      ImportedArchive((await _channel.invokeMapMethod<String, dynamic>('importUri', {'uri': uri}))!);
+
+  /// Downloads an archive over https, then extracts it like [importArchive].
+  Future<ImportedArchive> downloadAndImport(String url, String name) async => ImportedArchive(
+      (await _channel.invokeMapMethod<String, dynamic>('downloadAndImport', {'url': url, 'name': name}))!);
+
+  /// Download progress as (bytes done, bytes in all; 0 when unknown).
+  static final downloadProgress = StreamController<(int, int)>.broadcast();
+
+  /// Calls from the Android side: a new link or file arrived, or download progress.
+  static void listen({void Function()? onIncoming}) {
+    _channel.setMethodCallHandler((call) async {
+      switch (call.method) {
+        case 'incoming':
+          onIncoming?.call();
+        case 'downloadProgress':
+          final args = Map<String, dynamic>.from(call.arguments as Map);
+          downloadProgress.add(((args['done'] as num).toInt(), (args['total'] as num).toInt()));
+      }
+      return null;
+    });
+  }
 
   /// Opens the system file picker, then extracts the chosen .zip, .7z or
   /// .rar into `mods/<id>/files/` in app storage. Returns null when the user

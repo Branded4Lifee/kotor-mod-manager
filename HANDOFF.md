@@ -359,3 +359,12 @@ If the menu then plays that track, our generated WAV was the problem. If the men
   `2DAMEMORY130=2DAMEMORY131` sets a link's Index to a new entry's ListIndex.
 - TLK replace sections: `StrRef<n>=<line>` overwrites dialog.tlk line n.
 - The store-a-field error now names the whole line and what the token held, for the next log.
+
+## Nexus Mods and Deadly Stream (Dec 18)
+
+- **Get mods page** (drawer, `lib/src/nexus_page.dart`): sign in with a personal Nexus API key, Premium downloads by mod page link or number, update checks, and links to Deadly Stream and Nexus in the browser.
+- **API client** `lib/src/nexus/nexus.dart`: `NexusClient` (v1 API, headers `apikey`, `Application-Name: KOTOR Mod Manager`, `Application-Version`), `NxmLink`, `parseModRef`, `NexusFileList.newestFor` (follows `file_updates`), `NexusAccount` (key in `noBackupFilesDir/nexus.json`, never in the repo or on a server). Calls happen only when the user presses something.
+- **Downloads** `lib/src/nexus/downloads.dart`: `download_link.json` (free accounts pass `key` and `expires` from the nxm link), then Kotlin `Downloader.kt` fetches over https only (redirects must stay https, file name sanitized) and `ModArchive.importArchive` extracts. `Mod.nexus` (`NexusSource`: modId, fileId, version, fileName) is saved in mods.json. A file that the author's replace links make newer than a mod you have takes its place via `ModStore.replace`.
+- **Android intents** (AndroidManifest): `nxm` scheme (VIEW, BROWSABLE), and VIEW/SEND for zip, 7z, rar and octet-stream. `MainActivity.keepIncoming` holds one item until Dart calls `takeIncoming`; `onNewIntent` nudges Dart with `incoming`. Download progress goes to Dart as `downloadProgress` (`ShizukuBridge.downloadProgress` stream).
+- **Not confirmed on a Nexus page**: which downloads a free account may get through the API, and the exact address of the API key settings page (`next.nexusmods.com/settings/api-keys`). Untested on a phone.
+- **Public release**: a personal key is for personal use. Before a public release, register the app with Nexus Mods (the user emails them).

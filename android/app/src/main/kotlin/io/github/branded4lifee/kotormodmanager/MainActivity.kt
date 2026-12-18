@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.net.Uri
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -43,6 +44,10 @@ class MainActivity : FlutterActivity() {
     private var pendingPermission: MethodChannel.Result? = null
     private val pendingBinds = mutableListOf<MethodChannel.Result>()
     private var pendingImport: MethodChannel.Result? = null
+    private var channel: MethodChannel? = null
+
+    /** A Nexus link or a shared or opened archive, waiting for Flutter to ask for it. */
+    private var incoming: Map<String, String>? = null
 
     private val permissionListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -81,8 +86,39 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         Shizuku.addRequestPermissionResultListener(permissionListener)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
-            .setMethodCallHandler(::onCall)
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+            .also { it.setMethodCallHandler(::onCall) }
+        keepIncoming(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (keepIncoming(intent)) channel?.invokeMethod("incoming", null)
+    }
+
+    /** Keeps a Nexus link or an archive from [intent] until Flutter takes it. */
+    private fun keepIncoming(intent: Intent?): Boolean {
+        intent ?: return false
+        val found: Map<String, String>? = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data?.let { uri ->
+                if (uri.scheme.equals("nxm", ignoreCase = true)) mapOf("kind" to "nxm", "url" to uri.toString())
+                else mapOf("kind" to "file", "uri" to uri.toString())
+            }
+            Intent.ACTION_SEND -> {
+                @Suppress("DEPRECATION")
+                val uri = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+                uri?.let { mapOf("kind" to "file", "uri" to it.toString()) }
+            }
+            else -> null
+        }
+        if (found == null) return false
+        incoming = found
+        // Handled once: a later restart of the activity shouldn't import it again.
+        intent.action = Intent.ACTION_MAIN
+        intent.data = null
+        return true
     }
 
     override fun onDestroy() {
@@ -218,6 +254,42 @@ class MainActivity : FlutterActivity() {
                 }
             }
             "importArchive" -> pickArchive(result)
+            "takeIncoming" -> {
+                result.success(incoming)
+                incoming = null
+            }
+            "importUri" -> {
+                val uri = call.argument<String>("uri")
+                if (uri == null) result.error("BAD_ARGS", "uri is required", null)
+                else importIn(result) { ModArchive.importArchive(applicationContext, Uri.parse(uri)) }
+            }
+            "downloadAndImport" -> {
+                val url = call.argument<String>("url")
+                val name = call.argument<String>("name") ?: "mod.zip"
+                if (url == null) result.error("BAD_ARGS", "url is required", null)
+                else importIn(result) {
+                    val file = Downloader.download(applicationContext, url, name) { done, total ->
+                        mainHandler.post { channel?.invokeMethod("downloadProgress", mapOf("done" to done, "total" to total)) }
+                    }
+                    try {
+                        ModArchive.importArchive(applicationContext, Uri.fromFile(file))
+                    } finally {
+                        file.delete()
+                    }
+                }
+            }
+            "openUrl" -> {
+                val url = call.argument<String>("url") ?: ""
+                if (!url.startsWith("https://")) {
+                    result.success(false)
+                } else {
+                    val opened = runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }.isSuccess
+                    result.success(opened)
+                }
+            }
+            "privateDir" -> result.success(noBackupFilesDir.absolutePath)
             else -> result.notImplemented()
         }
     }
@@ -238,6 +310,19 @@ class MainActivity : FlutterActivity() {
         } catch (e: ActivityNotFoundException) {
             pendingImport = null
             result.error("NO_PICKER", "No file picker is available", null)
+        }
+    }
+
+    /** Runs an import on the file queue and answers with what [ModArchive.importArchive] returned. */
+    private fun importIn(result: MethodChannel.Result, block: () -> Map<String, Any>) {
+        io.execute {
+            val outcome = runCatching { block() }
+            mainHandler.post {
+                outcome.fold(
+                    onSuccess = { result.success(it) },
+                    onFailure = { result.error("IMPORT_FAILED", it.message ?: it.javaClass.simpleName, null) },
+                )
+            }
         }
     }
 

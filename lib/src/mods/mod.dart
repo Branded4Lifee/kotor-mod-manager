@@ -27,6 +27,7 @@ class Mod {
     this.enabled = false,
     List<String>? roots,
     this.patchOption,
+    this.nexus,
   }) : roots = roots ?? ModLayout.of(files).defaultRoots;
 
   factory Mod.fromJson(Map<String, dynamic> json) => Mod(
@@ -40,6 +41,7 @@ class Mod {
         enabled: json['enabled'] == true,
         roots: (json['roots'] as List?)?.cast<String>(),
         patchOption: json['patchOption'] as String?,
+        nexus: json['nexus'] is Map ? NexusSource.fromJson(Map<String, dynamic>.from(json['nexus'] as Map)) : null,
       );
 
   final String id;
@@ -59,6 +61,9 @@ class Mod {
   /// The install option picked from the mod's namespaces.ini, by id.
   /// Null means the first option (or the only one).
   String? patchOption;
+
+  /// Where on Nexus Mods this came from, when it was downloaded through the app.
+  NexusSource? nexus;
 
   late final ModLayout layout = ModLayout.of(files);
 
@@ -101,6 +106,29 @@ class Mod {
         'enabled': enabled,
         'roots': roots,
         if (patchOption != null) 'patchOption': patchOption,
+        if (nexus != null) 'nexus': nexus!.toJson(),
         'files': [for (final f in files) f.toJson()],
       };
+}
+
+/// The Nexus Mods page and file a mod was downloaded from.
+class NexusSource {
+  const NexusSource({required this.modId, required this.fileId, this.version = '', this.fileName = ''});
+
+  factory NexusSource.fromJson(Map<String, dynamic> json) => NexusSource(
+        modId: (json['modId'] as num).toInt(),
+        fileId: (json['fileId'] as num).toInt(),
+        version: (json['version'] as String?) ?? '',
+        fileName: (json['fileName'] as String?) ?? '',
+      );
+
+  final int modId;
+  final int fileId;
+  final String version;
+  final String fileName;
+
+  String get pageUrl => 'https://www.nexusmods.com/kotor/mods/$modId';
+  String get filesUrl => '$pageUrl?tab=files';
+
+  Map<String, dynamic> toJson() => {'modId': modId, 'fileId': fileId, 'version': version, 'fileName': fileName};
 }
