@@ -1,0 +1,163 @@
+package io.github.branded4lifee.kotormodmanager
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import com.github.junrar.Archive
+import org.apache.commons.compress.archivers.sevenz.SevenZFile
+import java.io.File
+import java.io.InputStream
+import java.nio.charset.Charset
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+/**
+ * Copies an archive the user picked into app storage and extracts it to
+ * `files/mods/<id>/files/`. Supports .zip, .7z and RAR 4 archives.
+ */
+object ModArchive {
+
+    fun importArchive(context: Context, uri: Uri): Map<String, Any> {
+        val displayName = displayName(context, uri) ?: "mod"
+        val id = "${System.currentTimeMillis().toString(36)}${(1000..9999).random()}"
+        val modDir = File(context.filesDir, "mods/$id")
+        val outDir = File(modDir, "files")
+        val tmp = File(context.cacheDir, "import-$id")
+        try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Can't open the file")
+            input.use { i -> tmp.outputStream().use { i.copyTo(it, BUFFER) } }
+            outDir.mkdirs()
+            when (detect(tmp)) {
+                Format.ZIP -> unzip(tmp, outDir)
+                Format.SEVEN_ZIP -> un7z(tmp, outDir)
+                Format.RAR4 -> unrar(tmp, outDir)
+                Format.RAR5 -> throw IllegalArgumentException(
+                    "This is a RAR 5 archive, which can't be opened yet. Repack it as .zip or .7z."
+                )
+                Format.UNKNOWN -> throw IllegalArgumentException("Only .zip, .7z and .rar files can be imported")
+            }
+            val files = mutableListOf<Map<String, Any>>()
+            outDir.walkTopDown().filter { it.isFile }.forEach { f ->
+                files.add(
+                    mapOf(
+                        "path" to f.relativeTo(outDir).invariantSeparatorsPath,
+                        "size" to f.length(),
+                        "sha1" to sha1(f),
+                    )
+                )
+            }
+            if (files.isEmpty()) throw IllegalStateException("The archive is empty")
+            files.sortBy { (it["path"] as String).lowercase() }
+            return mapOf(
+                "id" to id,
+                "name" to displayName.substringBeforeLast('.').ifBlank { displayName },
+                "source" to displayName,
+                "files" to files,
+            )
+        } catch (t: Throwable) {
+            modDir.deleteRecursively()
+            throw t
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    private enum class Format { ZIP, SEVEN_ZIP, RAR4, RAR5, UNKNOWN }
+
+    private fun detect(file: File): Format {
+        val head = ByteArray(8)
+        val n = file.inputStream().use { it.read(head) }
+        fun starts(vararg bytes: Int) = n >= bytes.size && bytes.indices.all { head[it] == bytes[it].toByte() }
+        return when {
+            starts(0x50, 0x4B, 0x03, 0x04) || starts(0x50, 0x4B, 0x05, 0x06) -> Format.ZIP
+            starts(0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C) -> Format.SEVEN_ZIP
+            starts(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00) -> Format.RAR5
+            starts(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00) -> Format.RAR4
+            else -> Format.UNKNOWN
+        }
+    }
+
+    /** Old zips use the DOS code page for names; newer ones use UTF-8. */
+    private fun unzip(file: File, outDir: File) {
+        openZip(file).use { z ->
+            for (entry in z.entries()) {
+                if (entry.isDirectory) continue
+                val target = safeTarget(outDir, entry.name) ?: continue
+                z.getInputStream(entry).use { write(it, target) }
+            }
+        }
+    }
+
+    private fun openZip(file: File): ZipFile {
+        val utf8 = ZipFile(file, Charsets.UTF_8)
+        return try {
+            utf8.entries().toList()
+            utf8
+        } catch (e: IllegalArgumentException) {
+            // A name that isn't valid UTF-8.
+            utf8.close()
+            ZipFile(file, Charset.forName("IBM437"))
+        }
+    }
+
+    private fun un7z(file: File, outDir: File) {
+        SevenZFile.builder().setFile(file).get().use { sz ->
+            var entry = sz.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory && entry.hasStream()) {
+                    val target = safeTarget(outDir, entry.name)
+                    if (target != null) sz.getInputStream(entry).use { write(it, target) }
+                }
+                entry = sz.nextEntry
+            }
+        }
+    }
+
+    private fun unrar(file: File, outDir: File) {
+        Archive(file).use { rar ->
+            if (rar.isEncrypted) throw IllegalArgumentException("Password-protected archives can't be opened")
+            for (header in rar.fileHeaders) {
+                if (header.isDirectory) continue
+                val target = safeTarget(outDir, header.fileName) ?: continue
+                target.parentFile?.mkdirs()
+                target.outputStream().use { rar.extractFile(header, it) }
+            }
+        }
+    }
+
+    /** Refuses names that would land outside [root], such as `../x`. */
+    private fun safeTarget(root: File, name: String): File? {
+        val clean = name.replace('\\', '/').trimStart('/')
+        if (clean.isEmpty() || clean.split('/').any { it == ".." }) return null
+        val target = File(root, clean)
+        val rootPath = root.canonicalPath + File.separator
+        return if (target.canonicalPath.startsWith(rootPath)) target else null
+    }
+
+    private fun write(input: InputStream, target: File) {
+        target.parentFile?.mkdirs()
+        target.outputStream().use { input.copyTo(it, BUFFER) }
+    }
+
+    private fun sha1(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-1")
+        val buffer = ByteArray(BUFFER)
+        file.inputStream().use { input ->
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun displayName(context: Context, uri: Uri): String? =
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+
+    private const val BUFFER = 1 shl 16
+}

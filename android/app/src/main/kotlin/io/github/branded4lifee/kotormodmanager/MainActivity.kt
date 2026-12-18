@@ -1,17 +1,22 @@
 package io.github.branded4lifee.kotormodmanager
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import rikka.shizuku.Shizuku
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -29,6 +34,7 @@ class MainActivity : FlutterActivity() {
     private var fileService: IFileService? = null
     private var pendingPermission: MethodChannel.Result? = null
     private val pendingBinds = mutableListOf<MethodChannel.Result>()
+    private var pendingImport: MethodChannel.Result? = null
 
     private val permissionListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -105,7 +111,73 @@ class MainActivity : FlutterActivity() {
                 if (path == null || text == null) result.error("BAD_ARGS", "path and text are required", null)
                 else fileCall(result) { svc -> svc.writeText(path, text) }
             }
+            "copyIn" -> {
+                val dest = call.argument<String>("dest")
+                val src = call.argument<String>("src")
+                if (dest == null || src == null) result.error("BAD_ARGS", "dest and src are required", null)
+                else fileCall(result) { svc ->
+                    ParcelFileDescriptor.open(File(src), ParcelFileDescriptor.MODE_READ_ONLY)
+                        .use { svc.copyIn(dest, it) }
+                }
+            }
+            "copyOut" -> {
+                val src = call.argument<String>("src")
+                val dest = call.argument<String>("dest")
+                if (dest == null || src == null) result.error("BAD_ARGS", "dest and src are required", null)
+                else fileCall(result) { svc ->
+                    val target = File(dest)
+                    target.parentFile?.mkdirs()
+                    val mode = ParcelFileDescriptor.MODE_WRITE_ONLY or
+                        ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE
+                    ParcelFileDescriptor.open(target, mode).use { svc.copyOut(src, it) }
+                }
+            }
+            "appDir" -> result.success(filesDir.absolutePath)
+            "importArchive" -> pickArchive(result)
             else -> result.notImplemented()
+        }
+    }
+
+    private fun pickArchive(result: MethodChannel.Result) {
+        if (pendingImport != null) {
+            result.error("BUSY", "The file picker is already open", null)
+            return
+        }
+        // Many file managers label .7z and .rar as plain binary files, so
+        // allow any file and check the contents after picking.
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+        try {
+            pendingImport = result
+            startActivityForResult(intent, IMPORT_REQUEST)
+        } catch (e: ActivityNotFoundException) {
+            pendingImport = null
+            result.error("NO_PICKER", "No file picker is available", null)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != IMPORT_REQUEST) {
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        val result = pendingImport ?: return
+        pendingImport = null
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            result.success(null)
+            return
+        }
+        io.execute {
+            val outcome = runCatching { ModArchive.importArchive(applicationContext, uri) }
+            mainHandler.post {
+                outcome.fold(
+                    onSuccess = { result.success(it) },
+                    onFailure = { result.error("IMPORT_FAILED", it.message ?: it.javaClass.simpleName, null) },
+                )
+            }
         }
     }
 
@@ -207,7 +279,8 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "kmm/shizuku"
         private const val PERMISSION_REQUEST = 4201
-        private const val SERVICE_VERSION = 1
+        private const val IMPORT_REQUEST = 4202
+        private const val SERVICE_VERSION = 2
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
     }
 }

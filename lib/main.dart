@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'src/home_page.dart';
+import 'src/mods_page.dart';
 
 void main() => runApp(const KotorModManagerApp());
 
@@ -17,7 +17,7 @@ class KotorModManagerApp extends StatelessWidget {
         brightness: Brightness.dark,
         useMaterial3: true,
       ),
-      home: const HomePage(),
+      home: const ModsPage(),
     );
   }
 }

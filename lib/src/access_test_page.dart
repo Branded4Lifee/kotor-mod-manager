@@ -5,15 +5,15 @@ import 'access_test.dart';
 import 'games.dart';
 import 'shizuku_bridge.dart';
 
-/// Stage 1 screen: Shizuku status, installed games, and the access test.
-class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+/// Access test screen: Shizuku status, installed games, and the access test.
+class AccessTestPage extends StatefulWidget {
+  const AccessTestPage({super.key});
 
   @override
-  State<HomePage> createState() => _HomePageState();
+  State<AccessTestPage> createState() => _AccessTestPageState();
 }
 
-class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+class _AccessTestPageState extends State<AccessTestPage> with WidgetsBindingObserver {
   final _bridge = ShizukuBridge();
   late final _test = AccessTest(_bridge);
 
@@ -121,7 +121,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final ready = s != null && s.running && s.granted;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('KOTOR Mod Manager'),
+        title: const Text('Access test'),
         actions: [
           IconButton(onPressed: _busy ? null : _refresh, icon: const Icon(Icons.refresh), tooltip: 'Refresh'),
         ],
@@ -155,7 +155,7 @@ class _Intro extends StatelessWidget {
     return const Padding(
       padding: EdgeInsets.fromLTRB(4, 4, 4, 12),
       child: Text(
-        'Stage 1 access test. This checks that the app can open each game\'s folder through Shizuku, '
+        'This checks that the app can open each game\'s folder through Shizuku, '
         'write one small test file there and delete it again, and see the game\'s OBB. '
         'Nothing else in the game is changed.',
       ),

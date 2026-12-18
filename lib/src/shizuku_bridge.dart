@@ -47,6 +47,19 @@ class FsException implements Exception {
   String toString() => message;
 }
 
+/// What [ShizukuBridge.importArchive] extracted.
+class ImportedArchive {
+  const ImportedArchive(this.raw);
+
+  final Map<String, dynamic> raw;
+
+  String get id => raw['id'] as String;
+  String get name => raw['name'] as String;
+  String get source => raw['source'] as String;
+  List<Map<String, dynamic>> get files =>
+      [for (final f in raw['files'] as List) Map<String, dynamic>.from(f as Map)];
+}
+
 /// Talks to MainActivity.kt over the `kmm/shizuku` channel.
 class ShizukuBridge {
   static const _channel = MethodChannel('kmm/shizuku');
@@ -87,6 +100,24 @@ class ShizukuBridge {
   Future<String> readText(String path) async => (await _fs('readText', {'path': path}))['text'] as String;
 
   Future<bool> delete(String path) async => (await _fs('delete', {'path': path}))['deleted'] == true;
+
+  /// Copies a file from the app's own storage to [dest], e.g. into the
+  /// game's override folder. Replaces any file already there.
+  Future<void> copyIn(String dest, String src) => _fs('copyIn', {'dest': dest, 'src': src});
+
+  /// Copies [src], e.g. a game file, to [dest] in the app's own storage.
+  Future<void> copyOut(String src, String dest) => _fs('copyOut', {'src': src, 'dest': dest});
+
+  /// The app's private files folder.
+  Future<String> appDir() async => (await _channel.invokeMethod<String>('appDir'))!;
+
+  /// Opens the system file picker, then extracts the chosen .zip, .7z or
+  /// .rar into `mods/<id>/files/` in app storage. Returns null when the user
+  /// backs out.
+  Future<ImportedArchive?> importArchive() async {
+    final raw = await _channel.invokeMapMethod<String, dynamic>('importArchive');
+    return raw == null ? null : ImportedArchive(raw);
+  }
 
   Future<Map<String, dynamic>> _fs(String method, Map<String, Object> args) async {
     final json = await _channel.invokeMethod<String>(method, args);

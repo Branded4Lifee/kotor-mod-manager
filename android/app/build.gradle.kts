@@ -23,11 +23,23 @@ android {
 
     defaultConfig {
         applicationId = "io.github.branded4lifee.kotormodmanager"
-        // KOTOR 2 needs Android 7 (API 24); Shizuku's API also starts there.
-        minSdk = 24
+        // Android 8. The .7z reader uses java.nio.file, which starts there.
+        minSdk = 26
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+    }
+
+    packaging {
+        resources {
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/LICENSE*",
+                "/META-INF/NOTICE*",
+                "/META-INF/DEPENDENCIES",
+                "/META-INF/versions/**",
+            )
+        }
     }
 
     buildTypes {
@@ -58,4 +70,9 @@ dependencies {
     val shizukuVersion = "13.1.5"
     implementation("dev.rikka.shizuku:api:$shizukuVersion")
     implementation("dev.rikka.shizuku:provider:$shizukuVersion")
+
+    // Archive readers for importing mods: .7z (with LZMA from xz) and RAR 4.
+    implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("org.tukaani:xz:1.10")
+    implementation("com.github.junrar:junrar:7.5.5")
 }

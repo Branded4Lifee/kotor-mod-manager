@@ -1,0 +1,91 @@
+import 'mod.dart';
+
+/// A file the app put into the game's mod folder.
+class InstalledFile {
+  const InstalledFile({
+    required this.modId,
+    required this.sha1,
+    required this.size,
+    this.backedUp = false,
+  });
+
+  factory InstalledFile.fromJson(Map<String, dynamic> json) => InstalledFile(
+        modId: json['modId'] as String,
+        sha1: json['sha1'] as String,
+        size: (json['size'] as num).toInt(),
+        backedUp: json['backedUp'] == true,
+      );
+
+  final String modId;
+  final String sha1;
+  final int size;
+
+  /// True when a file of the same name was already in the game folder and
+  /// the app saved a copy before replacing it. Uninstalling puts it back.
+  final bool backedUp;
+
+  InstalledFile copyWith({String? modId, String? sha1, int? size}) => InstalledFile(
+        modId: modId ?? this.modId,
+        sha1: sha1 ?? this.sha1,
+        size: size ?? this.size,
+        backedUp: backedUp,
+      );
+
+  Map<String, dynamic> toJson() => {'modId': modId, 'sha1': sha1, 'size': size, 'backedUp': backedUp};
+}
+
+/// A file that should be in the game folder, and the mod it comes from.
+class WantedFile {
+  const WantedFile(this.name, this.mod, this.file);
+
+  /// Lowercase file name in the game folder.
+  final String name;
+  final Mod mod;
+  final ModFile file;
+}
+
+/// The difference between the enabled mods and what's in the game folder.
+class SyncPlan {
+  SyncPlan._(this.wanted, this.copies, this.deletes, this.conflicts);
+
+  /// Works out what to copy and delete. [mods] is the load order: when two
+  /// enabled mods have a file with the same name, the later mod wins.
+  factory SyncPlan.build(List<Mod> mods, Map<String, InstalledFile> installed) {
+    final wanted = <String, WantedFile>{};
+    final providers = <String, List<String>>{};
+    for (final mod in mods) {
+      if (!mod.enabled || !mod.installable) continue;
+      mod.installFiles.forEach((name, file) {
+        wanted[name] = WantedFile(name, mod, file);
+        providers.putIfAbsent(name, () => []).add(mod.name);
+      });
+    }
+    final copies = <WantedFile>[
+      for (final w in wanted.values)
+        if (installed[w.name] case final have
+            when have == null || have.sha1 != w.file.sha1 || have.modId != w.mod.id)
+          w,
+    ]..sort((a, b) => a.name.compareTo(b.name));
+    final deletes = [
+      for (final name in installed.keys)
+        if (!wanted.containsKey(name)) name,
+    ]..sort();
+    providers.removeWhere((_, mods) => mods.length < 2);
+    return SyncPlan._(wanted, copies, deletes, providers);
+  }
+
+  /// Every file that should be in the game folder, by lowercase name.
+  final Map<String, WantedFile> wanted;
+
+  /// Files to copy into the game: new, changed, or now from another mod.
+  final List<WantedFile> copies;
+
+  /// Files the app installed earlier that no enabled mod provides any more.
+  final List<String> deletes;
+
+  /// File names that more than one enabled mod provides, with the mods'
+  /// names in load order. The last one wins.
+  final Map<String, List<String>> conflicts;
+
+  bool get isEmpty => copies.isEmpty && deletes.isEmpty;
+}

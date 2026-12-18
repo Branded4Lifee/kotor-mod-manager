@@ -1,5 +1,6 @@
 package io.github.branded4lifee.kotormodmanager
 
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,6 +70,38 @@ class FileService : IFileService.Stub() {
         out.put("deleted", f.delete())
     }
 
+    override fun copyIn(dest: String, src: ParcelFileDescriptor): String = result { out ->
+        val target = File(dest)
+        val parent = target.parentFile ?: throw IllegalStateException("Bad path")
+        parent.mkdirs()
+        // Write next to the target, then swap, so the game never sees half a file.
+        val tmp = File(parent, ".${target.name}.kmm-tmp")
+        ParcelFileDescriptor.AutoCloseInputStream(src).use { input ->
+            tmp.outputStream().use { input.copyTo(it, BUFFER) }
+        }
+        if (target.exists() && !target.delete()) {
+            tmp.delete()
+            throw IllegalStateException("Can't replace the old file")
+        }
+        if (!tmp.renameTo(target)) {
+            tmp.delete()
+            throw IllegalStateException("Can't move the file into place")
+        }
+        out.put("size", target.length())
+    }
+
+    override fun copyOut(src: String, dest: ParcelFileDescriptor): String = result { out ->
+        val f = File(src)
+        if (!f.isFile) {
+            dest.close()
+            throw IllegalStateException("Not found")
+        }
+        ParcelFileDescriptor.AutoCloseOutputStream(dest).use { output ->
+            f.inputStream().use { it.copyTo(output, BUFFER) }
+        }
+        out.put("size", f.length())
+    }
+
     private inline fun result(block: (JSONObject) -> Unit): String {
         val out = JSONObject()
         try {
@@ -79,5 +112,9 @@ class FileService : IFileService.Stub() {
             out.put("error", "${t.javaClass.simpleName}: ${t.message}")
         }
         return out.toString()
+    }
+
+    private companion object {
+        const val BUFFER = 1 shl 16
     }
 }

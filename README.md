@@ -2,7 +2,7 @@
 
 An on-device mod manager for the Aspyr Android ports of *Star Wars: Knights of the Old Republic* (KOTOR 1) and *The Sith Lords* (KOTOR 2). The goal is to install, order and remove PC mods, including TSLPatcher installers, straight from the phone.
 
-**Current stage: 1, access test.** This build only checks that the app can reach each game's folder through Shizuku. It doesn't install mods yet.
+**Current stage: 2, loose-file mods for KOTOR 1.** Import a downloaded `.zip`, `.7z` or `.rar` (RAR 4), turn mods on or off, set the load order and apply. Installer mods (TSLPatcher/HoloPatcher) and KOTOR 2 come in later stages. Needs Android 8 or later.
 
 ## Install the test build
 
@@ -18,13 +18,23 @@ Android 11 and later block apps from other apps' `Android/data` folders. Shizuku
 1. Install **Shizuku** from the Play Store.
 2. Turn on **Developer options** (Settings > About phone > tap Build number 7 times), then turn on **Wireless debugging**.
 3. In Shizuku, choose **Start via Wireless debugging** and pair it using the notification it shows.
-4. Open KOTOR Mod Manager and tap **Allow Shizuku access**.
+4. Open KOTOR Mod Manager. It asks for Shizuku permission the first time you apply mods.
 
 Shizuku stops when the phone restarts. Start it again from the Shizuku app before using this one.
 
+## Install mods
+
+1. Download a mod on your phone. Loose-file mods (ones whose readme says to copy files into `Override`) work now.
+2. Tap **Import mod** and pick the archive. The app unpacks it into its own storage.
+3. If the mod has options (folders with the same file names), open it and tick the folders you want.
+4. Turn mods on or off and use **Move up** / **Move down** to set the load order. When two mods have the same file, the one lower in the list wins.
+5. Tap **Apply to game**. The app copies only what changed into `override`.
+
+To uninstall, turn a mod off (or delete it) and tap **Apply to game** again. The app only removes files it put there. If a file with the same name was already in `override`, it saves a copy before replacing it and puts it back when the mod is removed. **Remove all mods from the game** in the menu turns everything off in one go.
+
 ## Run the access test
 
-Open each game at least once first, so Android creates its folders. Then tap **Run test** next to KOTOR 1 or KOTOR 2. The test:
+The access test is in the top-right menu. Open each game at least once first, so Android creates its folders. Then tap **Run test** next to KOTOR 1 or KOTOR 2. The test:
 
 - opens the game's `Android/data/<package>/files` folder and lists it,
 - checks for the mod folder (`override` for KOTOR 1, `dlc` for KOTOR 2),
