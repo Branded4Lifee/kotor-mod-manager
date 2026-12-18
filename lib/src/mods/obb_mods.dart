@@ -110,16 +110,29 @@ class ObbMods {
   }
 
   /// The name in the OBB for install key [key]: .mp3 becomes .wav, because
-  /// the game keeps its MP3 music under .wav names, and the spelling follows
+  /// the game keeps its MP3 audio under .wav names, and the spelling follows
   /// the game's own file, or its folder for a new file.
+  ///
+  /// KOTOR 1 keeps voice lines in streamwaves, in one folder per area and
+  /// conversation (`streamwaves/m33ab/acad01/nm33abacad01011_.wav`), while
+  /// many PC voice mods ship them loose or under a KOTOR 2 style
+  /// `streamvoice` folder. A voice or sound file whose path doesn't match the
+  /// game's goes where the game keeps the file of the same name.
   static String obbNameOf(String key, Map<String, String> gameNames) {
     var name = key.toLowerCase();
     if (name.endsWith('.mp3')) name = '${name.substring(0, name.length - 4)}.wav';
+    if (name.startsWith('streamvoice/')) name = 'streamwaves/${name.substring(12)}';
     final same = gameNames[name];
     if (same != null) return same;
     final slash = name.indexOf('/');
     if (slash > 0) {
       final folder = name.substring(0, slash + 1);
+      if (folder == 'streamwaves/' || folder == 'streamsounds/') {
+        final base = name.substring(name.lastIndexOf('/') + 1);
+        for (final e in gameNames.entries) {
+          if (e.key.startsWith(folder) && e.key.endsWith('/$base')) return e.value;
+        }
+      }
       for (final n in gameNames.values) {
         if (n.toLowerCase().startsWith(folder)) return '${n.substring(0, slash + 1)}${name.substring(slash + 1)}';
       }

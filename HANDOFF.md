@@ -320,3 +320,21 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - Dart: `ShizukuStatus.ready`, bridge methods, `lib/src/access_setup_page.dart` (side menu > Game > Game file access). On Apply the app turns the helper on by itself when it's paired.
 - After a phone restart, Wireless debugging must be on again (Android turns it off without Wi-Fi), and the helper is started again on the next Apply.
 - Not yet tested on a phone.
+
+## Game folder report on the current app (Dec 18)
+- Main OBB: `streamsounds` 970 raw MP3 (LAME, MPEG-2 layer 3, 22050 Hz mono, no WAV header). `streamwaves`
+  13797 voice lines in `streamwaves/<area>/<conversation>/<name>.wav`, all MP3 behind the PC-style fake WAV
+  header (RIFF, fmt 18, fact, data 0). Same two forms the music test showed both play, so mod sound and voice
+  go into the patch OBB the same way as music, through AudioFix.
+- `lips`: 123 `<module>_loc.mod` ERFs in the main OBB. Loose `.lip` files go to override, as on PC.
+- Patch OBB has its own `override` (71 .gui, 427 .tga, 6 .dlg), including the Android menu art
+  `and_main_bg.tga` and `and_main_logo.tga`. files/override is proven (clothes test), so a menu restyle can
+  be a plain override mod with those names.
+- Patch OBB `movies` holds `aspyr.bik`, `biologo.bik`, `leclogo.bik`, `legal.bik`, but the game plays no logos
+  at launch (the user confirmed, unmodded). The code has `s_playIntoMovies`, `Disable Movies` and
+  `Movies Shown` strings; turning the logos on through swkotor.ini is untested. Opening movie `01a.bik` is
+  main-OBB only; a patch OBB copy never showed (test 2).
+- The whole `Android/data/com.aspyr.swkotor` folder holds only swkotor.ini and empty working folders, so
+  nothing else is read from there.
+- `obbNameOf` now maps `streamvoice/` to `streamwaves/`, and a voice or sound file whose path doesn't match
+  goes to the game's file of the same base name (flat PC voice mods land in the right area folder).

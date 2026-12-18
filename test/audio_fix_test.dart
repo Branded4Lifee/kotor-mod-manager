@@ -91,6 +91,14 @@ void main() {
     expect(ObbMods.obbNameOf('streammusic/new_song.wav', game), 'StreamMusic/new_song.wav');
     expect(ObbMods.obbNameOf('streamwaves/end_m01aa/end_trask01_0.wav', game), 'streamwaves/end_m01aa/end_trask01_0.wav');
     expect(ObbMods.obbNameOf('streamsounds/x.wav', game), 'streamsounds/x.wav');
+    final voices = {
+      'streamwaves/m33ab/acad01/nm33abacad01011_.wav': 'streamwaves/m33ab/acad01/nm33abacad01011_.wav',
+      'streamsounds/c_hutt_bat1.wav': 'streamsounds/c_hutt_bat1.wav',
+    };
+    expect(ObbMods.obbNameOf('streamwaves/nm33abacad01011_.mp3', voices), 'streamwaves/m33ab/acad01/nm33abacad01011_.wav');
+    expect(ObbMods.obbNameOf('streamvoice/m33ab/nm33abacad01011_.wav', voices), 'streamwaves/m33ab/acad01/nm33abacad01011_.wav');
+    expect(ObbMods.obbNameOf('streamsounds/sub/c_hutt_bat1.wav', voices), 'streamsounds/c_hutt_bat1.wav');
+    expect(ObbMods.obbNameOf('streamvoice/new_line.wav', voices), 'streamwaves/new_line.wav');
   });
 
   test('prepare takes tag blocks off raw and wrapped MP3', () async {
