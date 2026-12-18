@@ -172,6 +172,10 @@ class ShizukuBridge {
       _channel.invokeMethod('shareText', {'text': text, 'subject': subject});
 
   /// The app's private files folder.
+  /// Starts the game. False when it couldn't be started.
+  Future<bool> launchGame(String package) async =>
+      (await _channel.invokeMethod<bool>('launchGame', {'package': package})) ?? false;
+
   Future<String> appDir() async => (await _channel.invokeMethod<String>('appDir'))!;
 
   /// Opens the system file picker, then extracts the chosen .zip, .7z or

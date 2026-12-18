@@ -7,6 +7,7 @@ import '../patcher/patch_runner.dart';
 import '../patcher/base_files.dart';
 import '../shizuku_bridge.dart';
 import 'layout.dart';
+import 'menu_note.dart';
 import 'mod_store.dart';
 import 'obb_mods.dart';
 import 'sync_plan.dart';
@@ -17,6 +18,9 @@ class ApplyResult {
   int removed = 0;
   int restored = 0;
   final problems = <String>[];
+
+  /// What happened to the mod line on the main menu.
+  String? menuNote;
 
   /// One entry for each installer mod that ran.
   final patchRuns = <ModPatchRun>[];
@@ -74,7 +78,7 @@ class Installer {
     final obb = ObbMods(bridge, store, game, package);
     final obbRecord = await obb.record();
     final obbStep = obbWanted.isNotEmpty || obbRecord != null || installed.keys.any(isObbKey);
-    final total = fileDeletes.length + fileCopies.length + (obbStep ? 1 : 0);
+    final total = fileDeletes.length + fileCopies.length + (obbStep ? 1 : 0) + 1;
     var done = 0;
 
     Future<void> step(String message, Future<void> Function() action) async {
@@ -176,6 +180,13 @@ class Installer {
         result.removed += plan.deletes.where(isObbKey).length;
       });
     }
+
+    await step('Updating the mod line on the main menu', () async {
+      final note = await MenuNote(bridge, store, game, package)
+          .sync(store.mods, {for (final k in plan.wanted.keys) if (!k.contains('/')) k}, folder);
+      result.menuNote = note;
+      if (note.startsWith('Couldn')) result.problems.add(note);
+    });
 
     onProgress(total, total, 'Done');
     return result;

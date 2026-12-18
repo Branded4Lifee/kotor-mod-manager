@@ -338,3 +338,15 @@ If the menu then plays that track, our generated WAV was the problem. If the men
   nothing else is read from there.
 - `obbNameOf` now maps `streamvoice/` to `streamwaves/`, and a voice or sound file whose path doesn't match
   goes to the game's file of the same base name (flat PC voice mods land in the right area folder).
+
+## Mod line on the main menu, and Play KOTOR (Dec 18)
+- `lib/src/mods/menu_note.dart`: on every apply, finds the main menu layout among the patch OBB's
+  `override/*.gui` (a GUI with BTN_NEWGAME and BTN_LOADGAME; names with "main" checked first, cached in
+  `menu_note/<game>.json` by entry count), copies it, adds label `LBL_KMM_MODS` (cloned from a label in the
+  menu, BORDER/HILIGHT removed, ALIGNMENT 17, bottom left, half width, two lines) and writes it to
+  files/override. Text: "KOTOR Mod Manager: N mods on" and the latest three by addedAt. Removed when no
+  mod is on. Skipped when a mod ships the same .gui or a file the app didn't write is there.
+- Untested on the phone: whether a .gui in files/override beats the patch OBB's, and whether "\n" breaks
+  lines in a label. If the menu breaks, Remove all / turning every mod off takes the file out.
+- Play button on the plan card ("Play KOTOR", or "Apply and play KOTOR" with changes): runs apply, then
+  `launchGame` (getLaunchIntentForPackage). It doesn't start the game when the apply had problems.

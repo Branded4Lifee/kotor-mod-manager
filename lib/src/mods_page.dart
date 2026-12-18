@@ -208,6 +208,20 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
         if (mounted) setState(() => _lastResult = result);
       });
 
+  /// Applies the mods (which also refreshes the mod line on the main menu),
+  /// then starts the game. The game doesn't start when something went wrong.
+  Future<void> _play() async {
+    await _apply();
+    final result = _lastResult;
+    final package = _package;
+    if (!mounted || result == null || package == null) return;
+    if (!result.ok) {
+      _snack('Not starting ${_game.title}: the apply had problems. See Applied with problems below.');
+      return;
+    }
+    if (!await _bridge.launchGame(package)) _snack('Couldn\'t start ${_game.title}.');
+  }
+
   Future<void> _uninstallAll() async {
     final ok = await confirm(
       context,
@@ -422,6 +436,7 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
                     installers: _store?.mods.where((m) => m.enabled && m.patcherDir != null).length ?? 0,
                     canApply: _package != null,
                     onApply: _apply,
+                    onPlay: _play,
                     onConflicts: () => _openPage(ConflictsPage(plan: plan)),
                   ),
                 if (_lastResult != null && !_busy) _ResultCard(result: _lastResult!),
@@ -595,6 +610,7 @@ class _PlanCard extends StatelessWidget {
     required this.installers,
     required this.canApply,
     required this.onApply,
+    required this.onPlay,
     required this.onConflicts,
   });
 
@@ -606,6 +622,7 @@ class _PlanCard extends StatelessWidget {
   final int installers;
   final bool canApply;
   final VoidCallback onApply;
+  final VoidCallback onPlay;
   final VoidCallback onConflicts;
 
   @override
@@ -666,6 +683,12 @@ class _PlanCard extends StatelessWidget {
                 label: const Text('Apply to game'),
               ),
             ],
+            const SizedBox(height: 8),
+            (upToDate ? FilledButton.icon : OutlinedButton.icon)(
+              onPressed: canApply ? onPlay : null,
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: Text(upToDate ? 'Play KOTOR' : 'Apply and play KOTOR'),
+            ),
           ],
         ),
       ),
@@ -697,6 +720,10 @@ class _ResultCard extends StatelessWidget {
             ReportPanel(title: 'Problems', text: result.problems.join('\n'), subject: 'KOTOR Mod Manager apply problems')
           else
             const Text('Every file went in as planned.'),
+          if (result.menuNote != null) ...[
+            const SizedBox(height: 6),
+            Text(result.menuNote!, style: Theme.of(context).textTheme.bodySmall),
+          ],
         ],
       ),
     );

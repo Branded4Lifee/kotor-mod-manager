@@ -190,6 +190,20 @@ class MainActivity : FlutterActivity() {
                 }
             }
             "appDir" -> result.success(filesDir.absolutePath)
+            "launchGame" -> {
+                val launch = call.argument<String>("package")?.let { packageManager.getLaunchIntentForPackage(it) }
+                if (launch == null) {
+                    result.success(false)
+                } else {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try {
+                        startActivity(launch)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.success(false)
+                    }
+                }
+            }
             "shareText" -> {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
