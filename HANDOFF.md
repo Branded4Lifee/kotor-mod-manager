@@ -171,3 +171,6 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 - The GFF starts from: this run's override copy, then an earlier mod's output, then the game's copy inside that module (`PatchIO.baseModuleFile`), then the mod's own file.
 - Base files: the scan records every .rim/.mod/.erf in a modules folder (`BaseScan.modules`, saved as 'modules' in the manifest). `BaseFiles.moduleArchive(name)` fetches one from the OBB the first time and keeps it in base/<game>/modules/. The installer passes it to PatchRunner as `baseModule`. Base files copied before this build have no module list, so they must be copied again.
 - Mods that ship their own .mod/.erf still get it rebuilt as before (not installed yet: stage 7).
+
+## Apply button for installer mods
+- "Apply to game" used to show only when loose files had changed, so a switched-on installer mod that had never run gave no Apply button. It now shows whenever an installer mod is switched on, with a line saying how many run on apply. New mods still start switched off; the message after adding one says to switch it on first.

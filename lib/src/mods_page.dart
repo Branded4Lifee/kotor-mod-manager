@@ -141,8 +141,8 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
         await store.add(mod);
         _snack(switch (mod.layout.kind) {
           ModKind.loose when mod.roots.isEmpty => '${mod.name} has options. Open it to choose.',
-          ModKind.loose => 'Added ${mod.name}. Tap Apply to install it.',
-          ModKind.patcher => 'Added ${mod.name}. Its installer runs when you tap Apply.',
+          ModKind.loose => 'Added ${mod.name}. Switch it on, then tap Apply to game to install it.',
+          ModKind.patcher => 'Added ${mod.name}. Switch it on, then tap Apply to game to run its installer.',
           ModKind.unsupported => '${mod.name} has no files the game loads from override.',
         });
       });
@@ -387,6 +387,7 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
                   _PlanCard(
                     plan: plan,
                     installedCount: _installed.length,
+                    installers: _store?.mods.where((m) => m.enabled && m.patcherDir != null).length ?? 0,
                     canApply: _package != null,
                     onApply: _apply,
                     onConflicts: () => _openPage(ConflictsPage(plan: plan)),
@@ -499,6 +500,7 @@ class _PlanCard extends StatelessWidget {
   const _PlanCard({
     required this.plan,
     required this.installedCount,
+    required this.installers,
     required this.canApply,
     required this.onApply,
     required this.onConflicts,
@@ -506,20 +508,24 @@ class _PlanCard extends StatelessWidget {
 
   final SyncPlan plan;
   final int installedCount;
+
+  /// Switched-on installer mods. They run on every apply, so Apply stays
+  /// available even when no loose files have changed.
+  final int installers;
   final bool canApply;
   final VoidCallback onApply;
   final VoidCallback onConflicts;
 
   @override
   Widget build(BuildContext context) {
-    final text = plan.isEmpty
-        ? (installedCount == 0
-            ? 'Nothing is installed in the game.'
-            : 'The game is up to date: $installedCount files installed.')
-        : [
-            if (plan.copies.isNotEmpty) '${plan.copies.length} files to copy into the game',
-            if (plan.deletes.isNotEmpty) '${plan.deletes.length} files to remove from the game',
-          ].join('\n');
+    final text = [
+      if (plan.isEmpty && installers == 0)
+        installedCount == 0 ? 'Nothing is installed in the game.' : 'The game is up to date: $installedCount files installed.',
+      if (plan.copies.isNotEmpty) '${plan.copies.length} files to copy into the game',
+      if (plan.deletes.isNotEmpty) '${plan.deletes.length} files to remove from the game',
+      if (installers > 0) '$installers installer ${installers == 1 ? 'mod runs' : 'mods run'} when you apply',
+    ].join('\n');
+    final showApply = !plan.isEmpty || installers > 0;
     final conflicts = plan.conflicts.length;
     return Card(
       child: Padding(
@@ -534,7 +540,7 @@ class _PlanCard extends StatelessWidget {
                 icon: const Icon(Icons.call_split, size: 18),
                 label: Text('$conflicts files are in more than one mod'),
               ),
-            if (!plan.isEmpty)
+            if (showApply)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: FilledButton.icon(
