@@ -32,4 +32,10 @@ interface IFileService {
     // index) doesn't fit in one binder reply. The reply holds only "ok".
     String listTo(String path, in ParcelFileDescriptor dest) = 13;
     String zipListTo(String path, in ParcelFileDescriptor dest) = 14;
+
+    // Part of a big file (the end of the main OBB) into the descriptor.
+    String readRange(String path, long offset, long length, in ParcelFileDescriptor dest) = 15;
+    // Cuts the file to [offset] bytes, then adds what the descriptor holds.
+    // Used to change the main OBB's file index without copying the whole file.
+    String writeAt(String path, long offset, in ParcelFileDescriptor src) = 16;
 }

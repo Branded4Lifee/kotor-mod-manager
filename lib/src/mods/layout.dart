@@ -89,6 +89,11 @@ const obbFolders = {'streammusic', 'streamsounds', 'streamwaves', 'streamvoice',
 /// too: the game keeps its own at the top of its main OBB.
 bool isObbKey(String key) => obbFolders.contains(folderOfKey(key)) || key == 'dialog.tlk';
 
+/// True for an OBB key that goes into the main OBB rather than the patch
+/// OBB: the game loads areas only from its main OBB (Dec 18 area check),
+/// and keeps lip-sync and dialog.tlk only there.
+bool isMainObbKey(String key) => key == 'dialog.tlk' || const {'modules', 'lips'}.contains(folderOfKey(key));
+
 /// The game folder an install key goes to: `override` for a bare name.
 String folderOfKey(String key) {
   final i = key.indexOf('/');

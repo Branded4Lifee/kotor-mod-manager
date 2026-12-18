@@ -282,7 +282,7 @@ class FolderTest {
   Future<String> report(void Function(String) progress) async {
     final out = StringBuffer('Game folder report\n');
     final obb = obbDir(storageRoots.first, package);
-    final obbModules = <String, String>{}; // modules/<name> in lower case -> OBB path
+    final obbModules = <String, List<String>>{}; // modules/<name> in lower case -> 'OBB path|entry' for each OBB
     for (final f in await bridge.list(obb)) {
       if (f.isDir) continue;
       final path = '$obb/${f.name}';
@@ -294,7 +294,7 @@ class FolderTest {
         continue;
       }
       for (final e in entries) {
-        if (e.name.toLowerCase().startsWith('modules/')) obbModules.putIfAbsent(e.name.toLowerCase(), () => '$path|${e.name}');
+        if (e.name.toLowerCase().startsWith('modules/')) (obbModules[e.name.toLowerCase()] ??= []).add('$path|${e.name}');
       }
       final tops = <String, int>{};
       for (final e in entries) {
@@ -450,7 +450,7 @@ class FolderTest {
   /// Compares the game's working copy of each area (files/currentgame)
   /// with the copy in files/modules and the game's own copy in the OBB, to
   /// show which one the game loaded.
-  Future<void> _areaCheck(StringBuffer out, void Function(String) progress, Map<String, String> obbModules) async {
+  Future<void> _areaCheck(StringBuffer out, void Function(String) progress, Map<String, List<String>> obbModules) async {
     out.writeln('\nArea check (which copy the game loaded):');
     List<FsEntry> working;
     try {
@@ -482,25 +482,23 @@ class FolderTest {
       progress('Checking $name');
       out.writeln('  currentgame/${w.name} ${w.size}');
       final now = await hashes(() => bridge.copyOut('$_files/currentgame/${w.name}', tmp.path));
+      final copies = <String, Map<String, String>>{};
       final mod = await hashes(() => bridge.copyOut('$_files/modules/$name', tmp.path));
-      final spot = obbModules['modules/$name'];
-      final base = spot == null
-          ? null
-          : await hashes(() => bridge.zipExtract(spot.split('|').first, spot.split('|').last, tmp.path));
+      if (mod != null) copies['the files/modules copy'] = mod;
+      for (final spot in obbModules['modules/$name'] ?? const <String>[]) {
+        final obb = spot.split('|').first;
+        final label = 'the ${obb.split('/').last.split('.').first} OBB copy';
+        final h = await hashes(() => bridge.zipExtract(obb, spot.split('|').last, tmp.path));
+        if (h != null) copies[label] = h;
+      }
       if (now == null) {
         out.writeln('    couldn\'t read it');
         continue;
       }
-      out.writeln('    files/modules copy: ${mod == null ? 'none' : '${mod.length} files'}; game\'s own copy: ${base == null ? 'none' : '${base.length} files'}');
+      out.writeln('    copies: ${copies.isEmpty ? 'none' : copies.entries.map((c) => '${c.key} (${c.value.length} files)').join(', ')}');
       for (final e in now.entries) {
-        final m = mod?[e.key], b = base?[e.key];
-        final from = switch ((e.value == m, e.value == b)) {
-          (true, true) => 'same as both',
-          (true, false) => 'the mod\'s copy',
-          (false, true) => 'the game\'s own copy',
-          _ => 'neither (changed while playing)',
-        };
-        out.writeln('    ${e.key}: $from${m != null && b != null && m == b ? ' (the mod didn\'t change it)' : ''}');
+        final same = [for (final c in copies.entries) if (c.value[e.key] == e.value) c.key];
+        out.writeln('    ${e.key}: ${same.isEmpty ? 'matches no copy (changed while playing)' : 'matches ${same.join(' and ')}'}');
       }
     }
     try {

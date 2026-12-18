@@ -99,6 +99,61 @@ class FileService : IFileService.Stub() {
         out.put("size", f.length())
     }
 
+    override fun readRange(path: String, offset: Long, length: Long, dest: ParcelFileDescriptor): String = result { out ->
+        val f = File(path)
+        if (!f.isFile) {
+            dest.close()
+            throw IllegalStateException("Not found")
+        }
+        if (offset < 0 || length < 0 || offset + length > f.length()) {
+            dest.close()
+            throw IllegalArgumentException("Outside the file")
+        }
+        ParcelFileDescriptor.AutoCloseOutputStream(dest).use { output ->
+            java.io.RandomAccessFile(f, "r").use { raf ->
+                raf.seek(offset)
+                val buf = ByteArray(BUFFER)
+                var left = length
+                while (left > 0) {
+                    val n = raf.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                    if (n < 0) throw IllegalStateException("The file ends early")
+                    output.write(buf, 0, n)
+                    left -= n
+                }
+            }
+        }
+        out.put("size", length)
+    }
+
+    override fun writeAt(path: String, offset: Long, src: ParcelFileDescriptor): String = result { out ->
+        val f = File(path)
+        if (!f.isFile || offset < 0 || offset > f.length()) {
+            src.close()
+            throw IllegalArgumentException("Can't write there")
+        }
+        // Read everything first, so a broken transfer never cuts the file.
+        val tmp = File(f.parentFile, ".${f.name}.kmm-tail")
+        ParcelFileDescriptor.AutoCloseInputStream(src).use { input -> tmp.outputStream().use { input.copyTo(it, BUFFER) } }
+        try {
+            java.io.RandomAccessFile(f, "rw").use { raf ->
+                raf.setLength(offset)
+                raf.seek(offset)
+                tmp.inputStream().use { input ->
+                    val buf = ByteArray(BUFFER)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        raf.write(buf, 0, n)
+                    }
+                }
+                raf.fd.sync()
+            }
+        } finally {
+            tmp.delete()
+        }
+        out.put("size", f.length())
+    }
+
     override fun head(path: String, count: Int): String = result { out ->
         val f = File(path)
         if (!f.isFile) throw IllegalStateException("Not found")

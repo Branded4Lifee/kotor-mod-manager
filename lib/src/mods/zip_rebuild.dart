@@ -136,6 +136,87 @@ class ZipRebuilder {
     return replaced;
   }
 
+  /// Where a zip's file list starts and how big it is, read from the last
+  /// bytes of the zip ([end], which must hold the end record), and the file
+  /// size [length].
+  static ({int cdOffset, int cdSize, int count, int commentAt}) endRecord(Uint8List end, int length) {
+    final data = ByteData.sublistView(end);
+    for (var i = end.length - 22; i >= 0; i--) {
+      if (data.getUint32(i, Endian.little) != _eocdSig) continue;
+      final commentLength = data.getUint16(i + 20, Endian.little);
+      if (i + 22 + commentLength != end.length) continue;
+      final count = data.getUint16(i + 10, Endian.little);
+      final cdSize = data.getUint32(i + 12, Endian.little);
+      final cdOffset = data.getUint32(i + 16, Endian.little);
+      if (count == 0xFFFF || cdSize == 0xFFFFFFFF || cdOffset == 0xFFFFFFFF) {
+        throw const FileSystemException('This zip uses the large-zip format, which this tool can\'t change');
+      }
+      return (cdOffset: cdOffset, cdSize: cdSize, count: count, commentAt: i + 22);
+    }
+    throw const FileSystemException('Not a zip file');
+  }
+
+  /// Changes a big zip without copying it: [tail] is the zip's original
+  /// bytes from its file list ([cdOffset]) to the end. Writes to [out] what
+  /// goes at [cdOffset] instead: [files] (stored), then the file list with
+  /// those names pointing at the new copies and every other file where it
+  /// was, then the end record. The old copies stay in the zip, unlisted.
+  /// Putting [tail] back at [cdOffset] gives the original zip again.
+  static Future<void> appendFiles(Uint8List tail, int cdOffset, Map<String, Object> files, String out) async {
+    final end = endRecord(tail, cdOffset + tail.length);
+    if (end.cdOffset != cdOffset) throw const FileSystemException('The kept file list doesn\'t match the zip');
+    final old = _parse(Uint8List.sublistView(tail, 0, end.cdSize), end.count);
+    final comment = Uint8List.sublistView(tail, end.commentAt);
+    final replacing = {for (final n in files.keys) n.toLowerCase()};
+    final output = await File(out).open(mode: FileMode.write);
+    try {
+      final newDir = BytesBuilder(copy: false);
+      var count = 0;
+      for (final e in old) {
+        if (replacing.contains(e.name.toLowerCase())) continue;
+        newDir.add(e.dirRecord);
+        count++;
+      }
+      var at = cdOffset;
+      for (final f in files.entries) {
+        final name = Uint8List.fromList(f.key.codeUnits);
+        final source = f.value;
+        final Uint8List bytes = source is Uint8List
+            ? source
+            : source is File
+                ? await source.readAsBytes()
+                : throw ArgumentError('Not bytes or a file: ${f.key}');
+        final crc = crc32(bytes);
+        await output.writeFrom(_header(_localSig, 30, name.length, bytes.length, crc));
+        await output.writeFrom(name);
+        await output.writeFrom(bytes);
+        final record = _header(_cdSig, 46, name.length, bytes.length, crc);
+        ByteData.sublistView(record).setUint32(42, at, Endian.little);
+        newDir
+          ..add(record)
+          ..add(name);
+        at += 30 + name.length + bytes.length;
+        count++;
+        _checkSize(at);
+      }
+      if (count > 0xFFFF) throw const FileSystemException('Too many files for this zip');
+      final dirBytes = newDir.takeBytes();
+      await output.writeFrom(dirBytes);
+      _checkSize(at + dirBytes.length);
+      final eocd = ByteData(22);
+      eocd.setUint32(0, _eocdSig, Endian.little);
+      eocd.setUint16(8, count, Endian.little);
+      eocd.setUint16(10, count, Endian.little);
+      eocd.setUint32(12, dirBytes.length, Endian.little);
+      eocd.setUint32(16, at, Endian.little);
+      eocd.setUint16(20, comment.length, Endian.little);
+      await output.writeFrom(eocd.buffer.asUint8List());
+      await output.writeFrom(comment);
+    } finally {
+      await output.close();
+    }
+  }
+
   static void _checkSize(int at) {
     if (at > 0xFFFFFFFF) throw const FileSystemException('The zip would grow past 4 GB');
   }

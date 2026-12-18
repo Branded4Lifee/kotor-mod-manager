@@ -5,6 +5,7 @@ import '../shizuku_bridge.dart';
 import 'installer.dart';
 import 'mod_store.dart';
 import 'layout.dart';
+import 'main_obb_mods.dart';
 import 'module_convert.dart';
 import 'obb_mods.dart';
 import 'sync_plan.dart';
@@ -58,14 +59,18 @@ class GameTools {
       }
     }
     final files = filesDir(storageRoots.first, package);
-    final obbKeys = installed.keys.where(isObbKey).toList();
+    final obbKeys = installed.keys.where((k) => isObbKey(k) && !isMainObbKey(k)).toList();
+    final mainKeys = installed.keys.where(isMainObbKey).toList();
     final obbOk = obbKeys.isEmpty || await ObbMods(bridge, store, game, package).holds(obbKeys);
+    final mainOk = mainKeys.isEmpty || await MainObbMods(bridge, store, game, package).holds(mainKeys);
     for (final entry in installed.entries.toList()) {
       // Files in modules, movies and the other folders are looked up one by
       // one; override is listed once. Music, sound and voice are in the
       // patch OBB, which is checked as a whole.
       int? size = onDisk[entry.key];
-      if (isObbKey(entry.key)) {
+      if (isMainObbKey(entry.key)) {
+        size = mainOk ? entry.value.size : null;
+      } else if (isObbKey(entry.key)) {
         size = obbOk ? entry.value.size : null;
       } else if (isModuleModKey(entry.key)) {
         // Installed as two .rim files; both must be there.

@@ -47,10 +47,10 @@ class ObbRecord {
 /// hash) that changes when the file does.
 typedef ObbFile = ({String source, String tag});
 
-/// Puts mod music, sound, voice, movies, lip-sync, game areas and
-/// dialog.tlk into the game's patch OBB, the only place the Android game
-/// reads them from. Game area .mod files go in as the .rim pair the game
-/// uses (see module_convert.dart).
+/// Puts mod music, sound, voice and movies into the game's patch OBB, the
+/// only place the Android game reads them from. Game areas, lip-sync and
+/// dialog.tlk go into the main OBB instead (main_obb_mods.dart); this still
+/// handles them if asked.
 ///
 /// The first time, the original patch OBB is copied into the app and kept.
 /// Every change after that builds a new patch OBB from the kept original

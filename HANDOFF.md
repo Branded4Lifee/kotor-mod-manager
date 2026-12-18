@@ -389,3 +389,11 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - `layout.dart`: `obbFolders` now also has `modules`, `movies` and `lips`, and `isObbKey('dialog.tlk')` is true. `ObbMods.sync` writes a `modules/<name>.mod` key as the `.rim` pair, other non-audio files as they are; only `stream*` files go through `AudioFix`.
 - Installer: on Apply, copies of these keys that earlier builds put in the files folder (including the `.rim` pair and `override/dialog.tlk`) are deleted, restoring any backup.
 - Next if the game still ignores them: the same files in the main OBB (approved), or check whether `modules/` in the patch OBB is read at all (the Area check in the folder report shows which copy the game loaded).
+
+### Game areas, lip-sync and dialog.tlk go into the main OBB (Dec 18)
+- Area check after the patch OBB build: `currentgame/end_m01aa.rim` (module.ifo, m01aa.are, m01aa.git) matched the game's own copy, though the patch OBB held the mod's `modules/end_m01aa.rim`. So the game loads areas only from the main OBB. The user approved main OBB changes.
+- `lib/src/mods/main_obb_mods.dart`: the main OBB (1 GB+) is never copied. The app keeps its original file list (from the central directory to the end, a few MB) in `main_obb/<game>/original_list.bin`, then writes, at the old file list's offset, the mod files (stored) plus a new file list pointing the changed names at them (`ZipRebuilder.appendFiles`). Uninstall writes the kept list back at the same offset, which gives the original file byte for byte. A main OBB of a different size than the app wrote means a game update: the record is dropped.
+- New file service calls (Shizuku AIDL ids 15 and 16, helper ops, MainActivity, `ShizukuBridge`): `readRange(path, offset, length, dest)` and `writeAt(path, offset, src)` (cut to offset, then append). SERVICE_VERSION 5, helper PROTOCOL 2.
+- Routing: `isMainObbKey` (modules, lips, dialog.tlk) goes to `MainObbMods`; other OBB keys (stream audio, movies) go to the patch OBB.
+- Folder report's Area check now lists every copy (files/modules, main OBB, patch OBB) that matches each loaded area file.
+- Risk: the game or Play's downloader may check the main OBB's size. If the game refuses to start, Remove all mods puts it back.

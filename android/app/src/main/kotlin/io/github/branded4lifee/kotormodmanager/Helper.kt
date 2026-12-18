@@ -145,6 +145,8 @@ object HelperMain {
                     "zipExtract" -> send(o) { service.zipExtract(a[0], a[1], it) }
                     "listTo" -> send(o) { service.listTo(a[0], it) }
                     "zipListTo" -> send(o) { service.zipListTo(a[0], it) }
+                    "readRange" -> send(o) { service.readRange(a[0], a[1].toLong(), a[2].toLong(), it) }
+                    "writeAt" -> receive(i) { service.writeAt(a[0], a[1].toLong(), it) }
                     else -> Wire.error(IllegalArgumentException("Unknown call $op"))
                 }
                 Wire.writeStr(o, result)
@@ -264,12 +266,22 @@ class HelperClient(private val port: Int, private val token: String) : IFileServ
 
     override fun zipListTo(path: String, dest: ParcelFileDescriptor): String =
         call("zipListTo", path) { i, _ -> receiveTo(i, dest) }
+
+    override fun readRange(path: String, offset: Long, length: Long, dest: ParcelFileDescriptor): String =
+        call("readRange", path, offset.toString(), length.toString()) { i, _ -> receiveTo(i, dest) }
+
+    override fun writeAt(path: String, offset: Long, src: ParcelFileDescriptor): String =
+        call("writeAt", path, offset.toString()) { i, o ->
+            ParcelFileDescriptor.AutoCloseInputStream(src).use { Wire.sendChunks(it, o) }
+            o.flush()
+            Wire.readStr(i)
+        }
 }
 
 /** Starting, checking and stopping the helper, and what the app remembers about pairing. */
 object Helper {
     /** Bump when the talk between app and helper changes. */
-    private const val PROTOCOL = 1
+    private const val PROTOCOL = 2
     private const val PORT = 41877
     private const val LOG = "/data/local/tmp/kmm_helper.log"
 

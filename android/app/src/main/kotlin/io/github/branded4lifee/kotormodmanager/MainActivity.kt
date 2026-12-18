@@ -207,6 +207,30 @@ class MainActivity : FlutterActivity() {
                     ParcelFileDescriptor.open(target, mode).use { svc.copyOut(src, it) }
                 }
             }
+            "readRange" -> {
+                val path = call.argument<String>("path")
+                val dest = call.argument<String>("dest")
+                val offset = call.argument<Number>("offset")?.toLong()
+                val length = call.argument<Number>("length")?.toLong()
+                if (path == null || dest == null || offset == null || length == null) {
+                    result.error("BAD_ARGS", "path, dest, offset and length are required", null)
+                } else fileCall(result) { svc ->
+                    val target = File(dest)
+                    target.parentFile?.mkdirs()
+                    val mode = ParcelFileDescriptor.MODE_WRITE_ONLY or
+                        ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE
+                    ParcelFileDescriptor.open(target, mode).use { svc.readRange(path, offset, length, it) }
+                }
+            }
+            "writeAt" -> {
+                val path = call.argument<String>("path")
+                val src = call.argument<String>("src")
+                val offset = call.argument<Number>("offset")?.toLong()
+                if (path == null || src == null || offset == null) result.error("BAD_ARGS", "path, src and offset are required", null)
+                else fileCall(result) { svc ->
+                    ParcelFileDescriptor.open(File(src), ParcelFileDescriptor.MODE_READ_ONLY).use { svc.writeAt(path, offset, it) }
+                }
+            }
             "head" -> {
                 val path = call.argument<String>("path")
                 if (path == null) result.error("BAD_ARGS", "path is required", null)
@@ -549,7 +573,7 @@ class MainActivity : FlutterActivity() {
         private const val PERMISSION_REQUEST = 4201
         private const val IMPORT_REQUEST = 4202
         private const val NOTIFY_REQUEST = 4203
-        private const val SERVICE_VERSION = 4
+        private const val SERVICE_VERSION = 5
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
     }
 }

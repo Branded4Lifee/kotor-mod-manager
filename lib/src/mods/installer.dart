@@ -9,6 +9,7 @@ import '../shizuku_bridge.dart';
 import 'layout.dart';
 import 'menu_note.dart';
 import 'mod_store.dart';
+import 'main_obb_mods.dart';
 import 'module_convert.dart';
 import 'obb_mods.dart';
 import 'sync_plan.dart';
@@ -97,8 +98,10 @@ class Installer {
     final fileDeletes = [for (final n in plan.deletes) if (!isObbKey(n)) n];
     final obbWanted = {for (final w in plan.wanted.values) if (isObbKey(w.name)) w.name: w};
     final obb = ObbMods(bridge, store, game, package);
+    final mainObb = MainObbMods(bridge, store, game, package);
     final obbRecord = await obb.record();
-    final obbStep = obbWanted.isNotEmpty || obbRecord != null || installed.keys.any(isObbKey);
+    final mainRecord = await mainObb.record();
+    final obbStep = obbWanted.isNotEmpty || obbRecord != null || mainRecord != null || installed.keys.any(isObbKey);
     final total = fileDeletes.length + fileCopies.length + (obbStep ? 1 : 0) + 1;
     var done = 0;
 
@@ -223,10 +226,15 @@ class Installer {
     }
 
     if (obbStep) {
-      await step('Updating the game\'s patch OBB', () async {
+      await step('Updating the game\'s OBB files', () async {
+        ObbFile file(WantedFile w) => (source: w.source ?? store.filePath(w.mod, w.file), tag: '${w.mod.id}:${w.file.sha1}');
         await obb.sync({
           for (final w in obbWanted.values)
-            w.name: (source: w.source ?? store.filePath(w.mod, w.file), tag: '${w.mod.id}:${w.file.sha1}'),
+            if (!isMainObbKey(w.name)) w.name: file(w),
+        }, (m) => onProgress(done, total, m));
+        await mainObb.sync({
+          for (final w in obbWanted.values)
+            if (isMainObbKey(w.name)) w.name: file(w),
         }, (m) => onProgress(done, total, m));
         installed.removeWhere((name, _) => isObbKey(name));
         for (final w in obbWanted.values) {
