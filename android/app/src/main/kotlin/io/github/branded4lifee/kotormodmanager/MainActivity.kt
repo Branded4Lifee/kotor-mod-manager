@@ -132,6 +132,29 @@ class MainActivity : FlutterActivity() {
                     ParcelFileDescriptor.open(target, mode).use { svc.copyOut(src, it) }
                 }
             }
+            "head" -> {
+                val path = call.argument<String>("path")
+                if (path == null) result.error("BAD_ARGS", "path is required", null)
+                else fileCall(result) { svc -> svc.head(path, call.argument<Int>("count") ?: 16) }
+            }
+            "zipList" -> {
+                val path = call.argument<String>("path")
+                if (path == null) result.error("BAD_ARGS", "path is required", null)
+                else fileCall(result) { svc -> svc.zipList(path) }
+            }
+            "zipExtract" -> {
+                val zip = call.argument<String>("zip")
+                val entry = call.argument<String>("entry")
+                val dest = call.argument<String>("dest")
+                if (zip == null || entry == null || dest == null) result.error("BAD_ARGS", "zip, entry and dest are required", null)
+                else fileCall(result) { svc ->
+                    val target = File(dest)
+                    target.parentFile?.mkdirs()
+                    val mode = ParcelFileDescriptor.MODE_WRITE_ONLY or
+                        ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE
+                    ParcelFileDescriptor.open(target, mode).use { svc.zipExtract(zip, entry, it) }
+                }
+            }
             "appDir" -> result.success(filesDir.absolutePath)
             "importArchive" -> pickArchive(result)
             else -> result.notImplemented()
@@ -280,7 +303,7 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "kmm/shizuku"
         private const val PERMISSION_REQUEST = 4201
         private const val IMPORT_REQUEST = 4202
-        private const val SERVICE_VERSION = 2
+        private const val SERVICE_VERSION = 3
         private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
     }
 }

@@ -5,6 +5,7 @@ import android.os.Process
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.zip.ZipFile
 import kotlin.system.exitProcess
 
 /**
@@ -100,6 +101,36 @@ class FileService : IFileService.Stub() {
             f.inputStream().use { it.copyTo(output, BUFFER) }
         }
         out.put("size", f.length())
+    }
+
+    override fun head(path: String, count: Int): String = result { out ->
+        val f = File(path)
+        if (!f.isFile) throw IllegalStateException("Not found")
+        val buf = ByteArray(count.coerceIn(1, 64))
+        val n = f.inputStream().use { it.read(buf) }.coerceAtLeast(0)
+        out.put("hex", buf.take(n).joinToString("") { "%02x".format(it) })
+        out.put("size", f.length())
+    }
+
+    override fun zipList(path: String): String = result { out ->
+        val entries = JSONArray()
+        ZipFile(File(path)).use { zip ->
+            for (e in zip.entries()) {
+                if (e.isDirectory) continue
+                entries.put(JSONObject().put("name", e.name).put("size", e.size))
+            }
+        }
+        out.put("entries", entries)
+    }
+
+    override fun zipExtract(zip: String, entry: String, dest: ParcelFileDescriptor): String = result { out ->
+        ParcelFileDescriptor.AutoCloseOutputStream(dest).use { output ->
+            ZipFile(File(zip)).use { z ->
+                val e = z.getEntry(entry) ?: throw IllegalStateException("Entry not found")
+                z.getInputStream(e).use { it.copyTo(output, BUFFER) }
+                out.put("size", e.size)
+            }
+        }
     }
 
     private inline fun result(block: (JSONObject) -> Unit): String {

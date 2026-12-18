@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'access_test_page.dart';
 import 'games.dart';
 import 'mod_details_page.dart';
+import 'base_files_page.dart';
 import 'conflicts_page.dart';
 import 'mods/game_tools.dart';
 import 'mods/installer.dart';
@@ -326,6 +327,8 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
                   _check();
                 case 'saves':
                   _openPage(SaveBackupsPage(store: store!, game: _game, tools: _tools));
+                case 'base':
+                  _openPage(BaseFilesPage(store: store!, game: _game, tools: _tools));
                 case 'test':
                   _openPage(const AccessTestPage());
                 case 'removeAll':
@@ -337,6 +340,7 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
               if (plan != null && plan.conflicts.isNotEmpty)
                 const PopupMenuItem(value: 'conflicts', child: Text('Conflicts')),
               const PopupMenuItem(value: 'saves', child: Text('Save backups')),
+              const PopupMenuItem(value: 'base', child: Text('Base game files')),
               if (_installed.isNotEmpty)
                 const PopupMenuItem(value: 'check', child: Text('Check installed files')),
               if (_installed.isNotEmpty)

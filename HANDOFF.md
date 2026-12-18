@@ -103,10 +103,19 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 - **Signing.** CI signs with a cached debug key so builds install over each other. If the cache expires (7 days unused), the next build needs an uninstall first. Add a real release key as a repo secret before any public release.
 - **Shizuku on Android 16.** There is an open report of Shizuku-enabled file managers failing on Samsung Fold 7. Root and a PC copy are the fallbacks in the plan.
 
+## Stage 4: game file formats (our own code)
+
+- `lib/src/patcher/formats/`: `binary.dart` (little-endian reader/writer, Latin-1 text), `res_type.dart` (type numbers and extensions, `ResKey`), `twoda.dart` (binary V2.b and text V2.0, edit helpers), `tlk.dart` (V3.0), `ssf.dart`, `gff.dart` (V3.2, all field types, backslash paths), `erf.dart` (ERF/MOD/SAV/HAK and RIM), `key_bif.dart` (chitin.key and BIF, read only).
+- Written from the format descriptions only. Writers are deterministic, so read, write, read, write gives the same bytes (tested). They aren't checked yet against files written by the game's own tools.
+- GFF type 18 (StrRef) is stored as a 4-byte size plus the value. Check this against a real KOTOR file in stage 5.
+- `lib/src/patcher/base_files.dart` + `base_files_page.dart` (menu: Base game files): looks in `files/` (2 levels, skipping saves/override/dlc) and the OBB folder. An OBB that starts with `PK` is read as a zip through the service (`head`, `zipList`, `zipExtract`, SERVICE_VERSION 3). Copies dialog.tlk and every 2DA listed in chitin.key into `base/<game>/` in app storage, with a manifest. Where the Android port really keeps these is not confirmed yet; the page shows what it found.
+- CI now builds the APK only on a manual run (owner asked for no new builds until stage 6). Pushes run analyze and tests.
+- 28 tests pass.
+
 ## Next
 
 - Later: movies/modules folders if the port reads them, a real database (drift) if mods.json gets slow, export save backups out of app storage.
-- Stage 4: game file formats in our own Dart code (2DA, TLK, GFF, SSF, ERF/RIM/MOD) under `lib/src/patcher/formats/`, with round-trip tests. Then stage 5 (changes.ini patching) and stage 6 (NWScript compiler). See `docs/plan.md`. The owner chose to write the patcher from scratch: don't read or copy PyKotor, HoloPatcher or TSLPatcher code. Needs clean base 2DA/TLK from the user's own install.
+- Stage 5: changes.ini patching on top of `lib/src/patcher/formats/`. Then stage 6 (NWScript compiler). Then run one manual APK build. See `docs/plan.md`. The owner chose to write the patcher from scratch: don't read or copy PyKotor, HoloPatcher or TSLPatcher code. Needs clean base 2DA/TLK from the user's own install.
 
 ## Build notes
 

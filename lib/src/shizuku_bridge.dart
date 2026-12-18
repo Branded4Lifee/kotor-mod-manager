@@ -108,6 +108,25 @@ class ShizukuBridge {
   /// Copies [src], e.g. a game file, to [dest] in the app's own storage.
   Future<void> copyOut(String src, String dest) => _fs('copyOut', {'src': src, 'dest': dest});
 
+  /// The first [count] bytes of a file as hex, and its size.
+  Future<({String hex, int size})> head(String path, {int count = 16}) async {
+    final out = await _fs('head', {'path': path, 'count': count});
+    return (hex: out['hex'] as String, size: (out['size'] as num).toInt());
+  }
+
+  /// Files inside a zip (such as the game's OBB): name and size.
+  Future<List<({String name, int size})>> zipList(String path) async {
+    final out = await _fs('zipList', {'path': path});
+    return [
+      for (final e in (out['entries'] as List).cast<Map<String, dynamic>>())
+        (name: e['name'] as String, size: (e['size'] as num).toInt()),
+    ];
+  }
+
+  /// Extracts one entry of a zip the service can read into [dest] in app storage.
+  Future<void> zipExtract(String zip, String entry, String dest) =>
+      _fs('zipExtract', {'zip': zip, 'entry': entry, 'dest': dest});
+
   /// The app's private files folder.
   Future<String> appDir() async => (await _channel.invokeMethod<String>('appDir'))!;
 

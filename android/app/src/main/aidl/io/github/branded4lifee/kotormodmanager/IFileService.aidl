@@ -22,4 +22,11 @@ interface IFileService {
     // service can't open the app's private files itself.
     String copyIn(String dest, in ParcelFileDescriptor src) = 8;
     String copyOut(String src, in ParcelFileDescriptor dest) = 9;
+
+    // First bytes of a file as hex, to tell what kind of file it is.
+    String head(String path, int count) = 10;
+    // Entries of a zip file (the game's OBB may be one): name, size.
+    String zipList(String path) = 11;
+    // Writes one zip entry into the descriptor the app passes.
+    String zipExtract(String zip, String entry, in ParcelFileDescriptor dest) = 12;
 }
