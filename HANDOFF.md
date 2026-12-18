@@ -416,3 +416,8 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - Area check after the override build: `m01aa.are`/`.git`/`module.ifo` still matched the main OBB, though the mod's (different) copies were in override. So override doesn't work for area files.
 - Now each `modules/<name>.mod` key goes in as `files/modules/<name>.rim` (module.ifo, .are, .git), `<name>_s.rim` (the rest) and `<name>.mod` (the whole PC file), with no override copies (`moduleInstallKeys`). Earlier layouts are removed and put in again. The Area check also compares with the `.mod`.
 - If the game still loads the main OBB copy, area files (.are/.git/.ifo) can't be changed on Android without the main OBB, which the game re-downloads when changed. Mods would then be limited to what lives in `_s.rim`, override and the patch OBB.
+
+### Areas work as `.mod` in files/modules; !ReplaceFile fix (Dec 18)
+- Area check: `files/currentgame/end_m01aa.mod` matched the `.mod` in `files/modules`, with the mod's own files. The game loads a PC-style `.mod` from files/modules. Areas now go in only as the `.mod` (`moduleInstallKeys` = the key itself); older layouts are removed on Apply.
+- The first `.mod` builds probably worked too. Jedi from the Start still looked unchanged because of a patcher bug: in a module destination, `!ReplaceFile=1` kept the archive's copy instead of the mod's (26 such sections in JFTS, including the opening dialog m01aa_c01.dlg). Fixed in `_gffList`. Checked against the user's zip: the opening shows all class choices on one node, with the mod's scripts.
+- The main OBB, override and `.rim` routes for area files are not needed. MainObbMods stays only to put back a main OBB an older build changed.

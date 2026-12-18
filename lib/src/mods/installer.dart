@@ -6,8 +6,6 @@ import 'package:flutter/services.dart';
 import '../games.dart';
 import '../patcher/patch_runner.dart';
 import '../patcher/base_files.dart';
-import '../patcher/formats/erf.dart';
-import '../patcher/formats/res_type.dart';
 import '../shizuku_bridge.dart';
 import 'layout.dart';
 import 'menu_note.dart';
@@ -196,16 +194,8 @@ class Installer {
       await step('Copying ${w.name}', () async {
         if (isModuleModKey(w.name)) {
           // See module_convert.dart for where each part of an area goes.
-          final modBytes = await File(w.source ?? store.filePath(w.mod, w.file)).readAsBytes();
-          final split = moduleParts(modBytes);
-          final base = w.name.substring('modules/'.length, w.name.length - '.mod'.length);
-          final out = <String, Uint8List>{
-            'modules/$base.rim': Rim([
-              for (final e in split.area.entries) ArchiveEntry(ResKey.fromFileName(e.key)!, e.value),
-            ]).write(),
-            'modules/${base}_s.rim': split.rest,
-            'modules/$base.mod': modBytes,
-          };
+          // The game loads a PC-style .mod from files/modules (see module_convert.dart).
+          final out = <String, Uint8List>{w.name: await File(w.source ?? store.filePath(w.mod, w.file)).readAsBytes()};
           await bridge.mkdirs('$files/modules');
           for (final old in parts.of(w.name) ?? const <String>[]) {
             if (!out.containsKey(old) && (await bridge.stat('$files/$old'))['exists'] == true) {

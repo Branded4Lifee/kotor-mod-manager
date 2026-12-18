@@ -572,7 +572,11 @@ class Patcher {
       } else if (dest.startsWith('modules/')) {
         archive = await _archive(dest.substring('modules/'.length));
         final rk = ResKey.fromFileName(name) ?? (throw PatchError('$name has an unknown file type'));
-        final bytes = archive.find(rk)?.data ?? await io.modFile(source) ?? (throw PatchError('$name isn\'t in $dest or the mod'));
+        // !ReplaceFile=1 starts from the mod's own copy, not the one in the module.
+        final bytes = (fresh ? await io.modFile(source) : null) ??
+            archive.find(rk)?.data ??
+            await io.modFile(source) ??
+            (throw PatchError('$name isn\'t in $dest or the mod'));
         gff = Gff.read(bytes);
       } else {
         warn('$name goes to "$dest", which the app can\'t install to yet; skipped');

@@ -430,6 +430,29 @@ TypeId=ListIndex
     expect((Gff.read(r.override['talk.dlg']!).root['EntryList'] as List), hasLength(2));
   });
 
+  test('GFF: !ReplaceFile=1 inside a module starts from the mod\'s copy, as Jedi from the Start\'s opening', () async {
+    GffStruct dlg(int entries) => GffStruct()
+      ..set('EntryList', GffType.list, <GffStruct>[for (var i = 0; i < entries; i++) GffStruct()]);
+    final area = Erf(entries: [ArchiveEntry(ResKey.fromFileName('talk.dlg')!, Gff('DLG ', dlg(1)).write())]);
+    final io = MemIO()
+      ..mod['area.mod'] = area.write()
+      ..mod['talk.dlg'] = Gff('DLG ', dlg(3)).write();
+    final r = await run(r'''
+[InstallList]
+install_folder0=Modules
+[install_folder0]
+File0=area.mod
+[GFFList]
+File0=talk.dlg
+[talk.dlg]
+!ReplaceFile=1
+!Destination=Modules\area.mod
+''', io);
+    expect(r.failed, isFalse, reason: r.log.join('\n'));
+    final out = Erf.read(r.modules['area.mod']!).find(ResKey.fromFileName('talk.dlg')!)!;
+    expect((Gff.read(out.data).root['EntryList'] as List), hasLength(3));
+  });
+
   test('HACKList: hex offsets and sized values', () async {
     final io = MemIO()..mod['s.ncs'] = Uint8List(8);
     final r = await run('[HACKList]\nFile0=s.ncs\n[s.ncs]\n0x1=u8:255\n2=u32:0x01020304\n', io);
