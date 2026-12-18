@@ -1,0 +1,213 @@
+package io.github.branded4lifee.kotormodmanager
+
+import android.content.ComponentName
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import rikka.shizuku.Shizuku
+import java.util.concurrent.Executors
+
+/**
+ * Bridges Flutter to Shizuku over the "kmm/shizuku" method channel.
+ *
+ * File calls are forwarded to [FileService], which Shizuku runs with shell
+ * or root rights. They run on a background thread and answer on the main
+ * thread, as Flutter requires.
+ */
+class MainActivity : FlutterActivity() {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor()
+
+    private var fileService: IFileService? = null
+    private var pendingPermission: MethodChannel.Result? = null
+    private val pendingBinds = mutableListOf<MethodChannel.Result>()
+
+    private val permissionListener =
+        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+            if (requestCode == PERMISSION_REQUEST) {
+                val result = pendingPermission
+                pendingPermission = null
+                mainHandler.post { result?.success(grantResult == PackageManager.PERMISSION_GRANTED) }
+            }
+        }
+
+    private val serviceArgs by lazy {
+        Shizuku.UserServiceArgs(ComponentName(packageName, FileService::class.java.name))
+            .daemon(false)
+            .processNameSuffix("fs")
+            .debuggable(false)
+            .version(SERVICE_VERSION)
+    }
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            if (binder != null && binder.pingBinder()) {
+                val service = IFileService.Stub.asInterface(binder)
+                fileService = service
+                val uid = runCatching { service.uid() }.getOrDefault(-1)
+                finishBinds { it.success(uid) }
+            } else {
+                finishBinds { it.error("BIND_FAILED", "The file service didn't start", null) }
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            fileService = null
+        }
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        Shizuku.addRequestPermissionResultListener(permissionListener)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+            .setMethodCallHandler(::onCall)
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeRequestPermissionResultListener(permissionListener)
+        if (fileService != null) {
+            runCatching { Shizuku.unbindUserService(serviceArgs, connection, true) }
+        }
+        io.shutdown()
+        super.onDestroy()
+    }
+
+    private fun onCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "status" -> result.success(status())
+            "requestPermission" -> requestPermission(result)
+            "bind" -> bind(result)
+            "packages" -> result.success(packages(call.argument<List<String>>("names") ?: emptyList()))
+            "list", "stat", "mkdirs", "readText", "delete" -> {
+                val path = call.argument<String>("path")
+                if (path == null) result.error("BAD_ARGS", "path is required", null)
+                else fileCall(result) { svc ->
+                    when (call.method) {
+                        "list" -> svc.list(path)
+                        "stat" -> svc.stat(path)
+                        "mkdirs" -> svc.mkdirs(path)
+                        "readText" -> svc.readText(path)
+                        else -> svc.delete(path)
+                    }
+                }
+            }
+            "writeText" -> {
+                val path = call.argument<String>("path")
+                val text = call.argument<String>("text")
+                if (path == null || text == null) result.error("BAD_ARGS", "path and text are required", null)
+                else fileCall(result) { svc -> svc.writeText(path, text) }
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun status(): Map<String, Any?> {
+        val running = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        val preV11 = running && runCatching { Shizuku.isPreV11() }.getOrDefault(false)
+        val granted = running && !preV11 && runCatching {
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        return mapOf(
+            "shizukuInstalled" to isInstalled(SHIZUKU_PACKAGE),
+            "running" to running,
+            "preV11" to preV11,
+            "version" to if (running) runCatching { Shizuku.getVersion() }.getOrDefault(-1) else -1,
+            "serverUid" to if (running) runCatching { Shizuku.getUid() }.getOrDefault(-1) else -1,
+            "granted" to granted,
+            "serviceBound" to (fileService?.asBinder()?.pingBinder() == true),
+            "sdkInt" to Build.VERSION.SDK_INT,
+            "androidVersion" to Build.VERSION.RELEASE,
+            "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
+        )
+    }
+
+    private fun requestPermission(result: MethodChannel.Result) {
+        try {
+            when {
+                !Shizuku.pingBinder() -> result.error("NOT_RUNNING", "Shizuku isn't running", null)
+                Shizuku.isPreV11() -> result.error("TOO_OLD", "Shizuku is too old; update it", null)
+                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> result.success(true)
+                Shizuku.shouldShowRequestPermissionRationale() -> result.success(false)
+                pendingPermission != null -> result.error("BUSY", "A permission request is already open", null)
+                else -> {
+                    pendingPermission = result
+                    Shizuku.requestPermission(PERMISSION_REQUEST)
+                }
+            }
+        } catch (t: Throwable) {
+            pendingPermission = null
+            result.error("PERMISSION_FAILED", t.message, null)
+        }
+    }
+
+    private fun bind(result: MethodChannel.Result) {
+        val existing = fileService
+        if (existing != null && existing.asBinder().pingBinder()) {
+            result.success(runCatching { existing.uid() }.getOrDefault(-1))
+            return
+        }
+        fileService = null
+        pendingBinds.add(result)
+        if (pendingBinds.size > 1) return
+        try {
+            Shizuku.bindUserService(serviceArgs, connection)
+        } catch (t: Throwable) {
+            finishBinds { it.error("BIND_FAILED", t.message, null) }
+        }
+    }
+
+    private fun finishBinds(action: (MethodChannel.Result) -> Unit) {
+        mainHandler.post {
+            val waiting = pendingBinds.toList()
+            pendingBinds.clear()
+            waiting.forEach(action)
+        }
+    }
+
+    private fun fileCall(result: MethodChannel.Result, block: (IFileService) -> String) {
+        val service = fileService
+        if (service == null) {
+            result.error("NOT_BOUND", "The file service isn't connected", null)
+            return
+        }
+        io.execute {
+            val outcome = runCatching { block(service) }
+            mainHandler.post {
+                outcome.fold(
+                    onSuccess = { result.success(it) },
+                    onFailure = { result.error("REMOTE_FAILED", it.message, null) },
+                )
+            }
+        }
+    }
+
+    private fun packages(names: List<String>): Map<String, String?> =
+        names.associateWith { name ->
+            runCatching {
+                val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    packageManager.getPackageInfo(name, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageManager.getPackageInfo(name, 0)
+                }
+                info.versionName ?: "installed"
+            }.getOrNull()
+        }
+
+    private fun isInstalled(name: String): Boolean = packages(listOf(name))[name] != null
+
+    companion object {
+        private const val CHANNEL = "kmm/shizuku"
+        private const val PERMISSION_REQUEST = 4201
+        private const val SERVICE_VERSION = 1
+        private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+    }
+}
