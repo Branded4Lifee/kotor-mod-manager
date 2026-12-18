@@ -4,7 +4,7 @@ Read this first when picking up the work. Keep it current: update it in the same
 
 ## Status (2026-12-18)
 
-- **Stage 1, access test: built, waiting for a run on a real phone.** The owner prefers Shizuku as the access method.
+- **Stage 1, access test: built, waiting for a run on a real phone.** The repo is public so GitHub Actions builds are free. The owner prefers Shizuku as the access method.
 - The APK is built by GitHub Actions on every push to `main` and published as the **Latest test build** prerelease.
 - Nothing is confirmed on a device yet. The first report from the access test decides the details of stage 2.
 

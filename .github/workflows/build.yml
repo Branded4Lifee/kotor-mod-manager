@@ -49,7 +49,7 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
 
       - name: Publish latest test build
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
