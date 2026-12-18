@@ -295,3 +295,9 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - The menu theme is a named track, so a PCM file under its name is likely why the menu went silent.
 - Test 4 puts the smallest numbered track under numbered names and the smallest mus_ MP3 track under named names.
 - If the menu then plays, the installer has to give each name the format the game uses for it. PC music mods ship a .wav with a short fake WAV header in front of MP3 data, so that header must be stripped for named tracks. A PCM file for a named track would need an MP3 encoder.
+
+### OBB test 4 result and audio fixes
+- Test 4: the main menu played the MP3 test track. Test 3 showed it plays a plain PCM WAV too. So the menu reads the patch OBB, and both kinds work under any music name. Our generated tone was the only file that didn't play in the menu; the cause is unknown and it doesn't matter for real audio.
+- `lib/src/mods/audio_fix.dart`: finds MP3 data hidden behind a made-up WAV header (PC mods), checking real MPEG layer III frames, and writes a raw MP3 copy to `obb_mods/<game>/audio/`. Raw MP3, ID3 MP3 and real WAV files go in unchanged.
+- `ObbMods.obbNameOf`: install keys ending .mp3 go in under .wav names, and names follow the spelling of the game's own entries in the main and patch OBBs (or of their folder, for new files).
+- Next: the user puts the original OBB back and tries a real music mod with Apply. Movies (logos, opening movie) are still to be confirmed.

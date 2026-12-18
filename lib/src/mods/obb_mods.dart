@@ -3,6 +3,7 @@ import 'dart:io';
 
 import '../games.dart';
 import '../shizuku_bridge.dart';
+import 'audio_fix.dart';
 import 'mod_store.dart';
 import 'zip_rebuild.dart';
 
@@ -90,6 +91,42 @@ class ObbMods {
     return null;
   }
 
+  /// Every file name in the game's main and patch OBBs, by lower-case name,
+  /// so mod files go in spelled the way the game spells its own. Empty if
+  /// the OBBs can't be read.
+  Future<Map<String, String>> _gameNames(String dir) async {
+    final out = <String, String>{};
+    try {
+      for (final f in await bridge.list(dir)) {
+        if (f.isDir || !f.name.endsWith('.obb')) continue;
+        for (final e in await bridge.zipList('$dir/${f.name}')) {
+          out.putIfAbsent(e.name.toLowerCase(), () => e.name);
+        }
+      }
+    } catch (_) {
+      // Names then go in as the mod spells them, in lower case.
+    }
+    return out;
+  }
+
+  /// The name in the OBB for install key [key]: .mp3 becomes .wav, because
+  /// the game keeps its MP3 music under .wav names, and the spelling follows
+  /// the game's own file, or its folder for a new file.
+  static String obbNameOf(String key, Map<String, String> gameNames) {
+    var name = key.toLowerCase();
+    if (name.endsWith('.mp3')) name = '${name.substring(0, name.length - 4)}.wav';
+    final same = gameNames[name];
+    if (same != null) return same;
+    final slash = name.indexOf('/');
+    if (slash > 0) {
+      final folder = name.substring(0, slash + 1);
+      for (final n in gameNames.values) {
+        if (n.toLowerCase().startsWith(folder)) return '${n.substring(0, slash + 1)}${name.substring(slash + 1)}';
+      }
+    }
+    return name;
+  }
+
   /// True when the patch OBB is still the one the app wrote, holding
   /// [names].
   Future<bool> holds(Iterable<String> names) async {
@@ -149,10 +186,24 @@ class ObbMods {
 
     final work = File('${_dir.path}/work.obb');
     try {
-      progress('Building the patch OBB with ${wanted.length} mod files');
-      await ZipRebuilder.rebuild(kept.path, work.path, {
-        for (final e in wanted.entries) e.key: File(e.value.source),
-      });
+      progress('Getting ${wanted.length} mod audio files ready for the game');
+      final names = await _gameNames(dir);
+      final cache = Directory('${_dir.path}/audio');
+      final files = <String, Object>{};
+      final used = <String>{};
+      for (final e in wanted.entries) {
+        final name = obbNameOf(e.key, names);
+        final ready = await AudioFix.prepare(File(e.value.source), cache, e.value.tag.replaceAll(':', '_'));
+        used.add(ready.path);
+        files[name] = ready;
+      }
+      progress('Building the patch OBB with ${files.length} mod files');
+      await ZipRebuilder.rebuild(kept.path, work.path, files);
+      if (await cache.exists()) {
+        await for (final f in cache.list()) {
+          if (f is File && !used.contains(f.path)) await f.delete();
+        }
+      }
       final workSize = await work.length();
       progress('Putting the new patch OBB in place');
       await bridge.copyIn(patch, work.path);
@@ -184,6 +235,8 @@ class ObbMods {
       throw const FileSystemException('The original patch OBB didn\'t go back properly; the kept copy is still in the app');
     }
     await kept.delete();
+    final cache = Directory('${_dir.path}/audio');
+    if (await cache.exists()) await cache.delete(recursive: true);
     await _save(null);
   }
 

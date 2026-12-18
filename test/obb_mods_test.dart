@@ -27,6 +27,11 @@ class FakeBridge extends ShizukuBridge {
   }
 
   @override
+  Future<List<({String name, int size})>> zipList(String path) async => [
+        for (final e in await ZipRebuilder.entries(_local(path))) (name: e.name, size: e.size),
+      ];
+
+  @override
   Future<void> copyOut(String src, String dest) async => File(_local(src)).copySync(dest);
 
   @override
