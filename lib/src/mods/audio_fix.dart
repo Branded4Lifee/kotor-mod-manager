@@ -50,25 +50,46 @@ class AudioFix {
     return null;
   }
 
-  /// [src] as the game wants it: [src] itself, or a copy without the fake
-  /// WAV header, kept in [cacheDir] under [id].
+  /// Where the MP3 frames start once a tag block (ID3v2) at [at] is
+  /// skipped. The game's own tracks carry no tag blocks.
+  static int skipId3(Uint8List h, int at) {
+    if (!_isId3(h, at) || at + 10 > h.length) return at;
+    final size = (h[at + 6] & 0x7f) << 21 | (h[at + 7] & 0x7f) << 14 | (h[at + 8] & 0x7f) << 7 | (h[at + 9] & 0x7f);
+    final footer = (h[at + 5] & 0x10) != 0 ? 10 : 0;
+    return at + 10 + size + footer;
+  }
+
+  /// [src] as the game wants it: [src] itself, or a copy kept in
+  /// [cacheDir] under [id] with any fake WAV header and MP3 tag blocks
+  /// (ID3v2 at the start, ID3v1 at the end) taken off.
   static Future<File> prepare(File src, Directory cacheDir, String id) async {
+    final length = await src.length();
     final raf = await src.open();
     Uint8List head;
+    Uint8List tail = Uint8List(0);
     try {
       head = await raf.read(headBytes);
+      if (length >= 128) {
+        await raf.setPosition(length - 128);
+        tail = await raf.read(128);
+      }
     } finally {
       await raf.close();
     }
-    final start = mp3Start(head);
-    if (start == null) return src;
+    var start = mp3Start(head);
+    final raw = start == null && (_isId3(head, 0) || _frameChain(head, 0));
+    if (start == null && !raw) return src;
+    start = skipId3(head, start ?? 0);
+    var end = length;
+    if (_tag(tail, 0, 'TAG')) end -= 128;
+    if (start >= end) return src;
+    if (start == 0 && end == length) return src;
     await cacheDir.create(recursive: true);
     final out = File('${cacheDir.path}/$id.mp3.wav');
-    final want = await src.length() - start;
-    if (await out.exists() && await out.length() == want) return out;
+    if (await out.exists() && await out.length() == end - start) return out;
     final sink = out.openWrite();
     try {
-      await sink.addStream(src.openRead(start));
+      await sink.addStream(src.openRead(start, end));
     } finally {
       await sink.close();
     }

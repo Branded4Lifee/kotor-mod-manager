@@ -9,6 +9,7 @@ import '../patcher/formats/erf.dart';
 import '../patcher/formats/gff.dart';
 import '../patcher/formats/res_type.dart';
 import '../shizuku_bridge.dart';
+import 'audio_fix.dart';
 import 'mod_store.dart';
 
 /// Reads a big code file on another thread so the screen stays smooth.
@@ -309,13 +310,56 @@ class FolderTest {
         out.writeln('${smallest.name} (${bytes.length} bytes): ${describeAudio(bytes)}');
         out.writeln('Starts with: ${_hex(bytes, 48)}');
       }
-      final waves = entries.where((e) => e.name.toLowerCase().startsWith('streamwaves/')).take(5);
-      if (waves.isNotEmpty) out.writeln('Voice names: ${waves.map((e) => e.name).join(', ')}');
+      for (final folder in tops.keys) {
+        final low = folder.toLowerCase();
+        if (low == 'streammusic' || low == 'movies' || low == '(top level)') continue;
+        final inside = entries.where((e) => e.name.startsWith('$folder/') && !e.name.endsWith('/')).toList();
+        if (inside.isEmpty) continue;
+        final exts = <String, int>{};
+        for (final e in inside) {
+          final dot = e.name.lastIndexOf('.');
+          final ext = dot < 0 ? '(none)' : e.name.substring(dot).toLowerCase();
+          exts[ext] = (exts[ext] ?? 0) + 1;
+        }
+        final subs = <String>{
+          for (final e in inside)
+            if (e.name.indexOf('/', folder.length + 1) > 0) e.name.substring(folder.length + 1, e.name.indexOf('/', folder.length + 1)),
+        };
+        out.writeln('$folder: ${inside.length} files (${exts.entries.map((e) => '${e.key} ${e.value}').join(', ')})'
+            '${subs.isEmpty ? '' : ', folders: ${subs.take(12).join(', ')}${subs.length > 12 ? ' …' : ''}'}');
+        out.writeln('  e.g. ${inside.take(5).map((e) => '${e.name.substring(folder.length + 1)} ${e.size}').join(', ')}');
+        final audio = inside.where((e) => RegExp(r'\.(wav|mp3|ogg)$', caseSensitive: false).hasMatch(e.name)).toList()
+          ..sort((a, b) => a.size.compareTo(b.size));
+        if (audio.isEmpty) continue;
+        final picks = <({String name, int size})>{
+          audio.firstWhere((e) => e.size > 2000, orElse: () => audio.first),
+          audio[audio.length ~/ 2],
+          audio.last,
+        };
+        for (final pick in picks) {
+          if (pick.size > 8 * 1024 * 1024) continue;
+          progress('Reading ${pick.name}');
+          try {
+            final local = File('${store.root}/folder_test/head.tmp');
+            await local.parent.create(recursive: true);
+            await bridge.zipExtract(path, pick.name, local.path);
+            final bytes = await local.readAsBytes();
+            await local.delete();
+            out.writeln('  ${pick.name} (${bytes.length} bytes): ${describeAudio(bytes)}'
+                '${AudioFix.mp3Start(bytes.length > AudioFix.headBytes ? bytes.sublist(0, AudioFix.headBytes) : bytes) != null ? ', MP3 behind a WAV header' : ''}');
+            out.writeln('  starts with: ${_hex(bytes, 48)}');
+          } on Exception catch (e) {
+            out.writeln('  ${pick.name}: couldn\'t read it ($e)');
+          }
+        }
+      }
       final movies = entries.where((e) => e.name.toLowerCase().startsWith('movies/'));
       if (movies.isNotEmpty) out.writeln('Movies: ${movies.map((e) => '${e.name.substring(7)} ${e.size ~/ 1024}K').join(', ')}');
       final top = entries.where((e) => !e.name.contains('/'));
       if (top.isNotEmpty) out.writeln('Top level: ${top.map((e) => e.name).join(', ')}');
     }
+    out.writeln('\nEverything under the game\'s data folder (saves left out):');
+    await _tree(_files.substring(0, _files.lastIndexOf('/')), out, progress, 0);
     out.writeln('\nGame files folder: ${(await bridge.list(_files)).map((e) => e.isDir ? '${e.name}/' : e.name).join(', ')}');
     for (final d in ['STREAMMUSIC', 'streammusic', 'modules', 'movies', 'MOVIES', game.modFolder, 'logs']) {
       try {
@@ -395,6 +439,38 @@ class FolderTest {
     }
     return out.toString();
   }
+
+  /// Folders with file counts, and every game-type file with its size,
+  /// so movies or lips the game copies out of the OBB turn up.
+  Future<void> _tree(String dir, StringBuffer out, void Function(String) progress, int depth) async {
+    if (depth > 5) return;
+    List<FsEntry> list;
+    try {
+      list = await bridge.list(dir);
+    } on Exception catch (e) {
+      out.writeln('${'  ' * depth}$dir: couldn\'t list it ($e)');
+      return;
+    }
+    progress('Listing ${dir.split('/').last}');
+    final files = list.where((e) => !e.isDir).toList();
+    final total = files.fold<int>(0, (a, e) => a + e.size);
+    out.writeln('${'  ' * depth}${dir.split('/').last}/  ${files.length} files, ${total ~/ 1024}K');
+    final shown = files.where((e) => _gameExt.hasMatch(e.name)).toList();
+    for (final f in shown.take(40)) {
+      out.writeln('${'  ' * (depth + 1)}${f.name} ${f.size ~/ 1024}K');
+    }
+    if (shown.length > 40) out.writeln('${'  ' * (depth + 1)}… ${shown.length - 40} more');
+    for (final d in list.where((e) => e.isDir)) {
+      if (d.name.toLowerCase() == 'saves') {
+        out.writeln('${'  ' * (depth + 1)}saves/  (not listed)');
+        continue;
+      }
+      await _tree('$dir/${d.name}', out, progress, depth + 1);
+    }
+  }
+
+  static final _gameExt = RegExp(r'\.(bik|mov|mp4|webm|wav|mp3|ogg|lip|mod|rim|erf|bif|key|tlk|2da|obb|zip|ini|txt|log|dat)$',
+      caseSensitive: false);
 
   static String _hex(Uint8List b, int n) =>
       b.take(n).map((x) => x.toRadixString(16).padLeft(2, '0')).join(' ');

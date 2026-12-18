@@ -92,4 +92,21 @@ void main() {
     expect(ObbMods.obbNameOf('streamwaves/end_m01aa/end_trask01_0.wav', game), 'streamwaves/end_m01aa/end_trask01_0.wav');
     expect(ObbMods.obbNameOf('streamsounds/x.wav', game), 'streamsounds/x.wav');
   });
+
+  test('prepare takes tag blocks off raw and wrapped MP3', () async {
+    final tmp = await Directory.systemTemp.createTemp('audio');
+    addTearDown(() => tmp.delete(recursive: true));
+    final mp3 = mp3Frames(30);
+    // ID3v2 header with a 300-byte body (sync-safe size 0x00 0x00 0x02 0x2C).
+    final id3 = Uint8List(310)..setAll(0, [0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0x02, 0x2C]);
+    final v1 = Uint8List(128)..setAll(0, 'TAG'.codeUnits);
+    final tagged = Uint8List.fromList([...id3, ...mp3, ...v1]);
+    expect(AudioFix.skipId3(tagged, 0), 310);
+    final raw = File('${tmp.path}/tagged.mp3')..writeAsBytesSync(tagged);
+    final out = await AudioFix.prepare(raw, Directory('${tmp.path}/cache'), 'a');
+    expect(out.readAsBytesSync(), mp3);
+    final wrapped = File('${tmp.path}/wrapped.wav')..writeAsBytesSync(fakeHeader(Uint8List.fromList([...id3, ...mp3])));
+    final out2 = await AudioFix.prepare(wrapped, Directory('${tmp.path}/cache'), 'b');
+    expect(out2.readAsBytesSync(), mp3);
+  });
 }

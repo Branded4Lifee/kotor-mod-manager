@@ -301,3 +301,10 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - `lib/src/mods/audio_fix.dart`: finds MP3 data hidden behind a made-up WAV header (PC mods), checking real MPEG layer III frames, and writes a raw MP3 copy to `obb_mods/<game>/audio/`. Raw MP3, ID3 MP3 and real WAV files go in unchanged.
 - `ObbMods.obbNameOf`: install keys ending .mp3 go in under .wav names, and names follow the spelling of the game's own entries in the main and patch OBBs (or of their folder, for new files).
 - Next: the user puts the original OBB back and tries a real music mod with Apply. Movies (logos, opening movie) are still to be confirmed.
+
+### Menu theme confirmed, and the sound/voice/movie report
+- A user mod with an MP3 as `streammusic/mus_theme_cult.wav` played on the main menu, so mus_theme_cult is the menu theme and the music route is done.
+- `AudioFix.prepare` now also takes MP3 tag blocks off (ID3v2 at the start, ID3v1 `TAG` at the end), raw or behind a fake WAV header, since the game's own tracks have none. `AudioFix.skipId3` reads the tag size.
+- Game folder report (`FolderTest.report`) now lists, for every top folder in each OBB other than music and movies (streamwaves, streamsounds, lips and the rest): file count, file types, subfolders, a few names, and the format and first bytes of three audio samples (smallest over 2 KB, middle, largest up to 8 MB).
+- It also walks the whole `Android/data/com.aspyr.swkotor` folder (saves skipped) and lists game-type files with sizes, to find where movies are kept, since the patch OBB logo swap changed nothing.
+- Next: read the report from the phone, then give sound and voice mods the format the game uses, and choose the movie route.
