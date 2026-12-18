@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../games.dart';
 import '../patcher/patch_runner.dart';
+import '../patcher/base_files.dart';
 import '../shizuku_bridge.dart';
 import 'mod_store.dart';
 import 'sync_plan.dart';
@@ -46,7 +47,8 @@ class Installer {
     final installed = await store.installed(game.id);
     final patched = <String, List<PatchedFile>>{};
     if (store.mods.any((m) => m.enabled && m.patcherDir != null)) {
-      final runner = PatchRunner(store, game.id);
+      final base = BaseFiles(bridge, store.root, game, package);
+      final runner = PatchRunner(store, game.id, baseModule: base.moduleArchive);
       if (!await runner.haveBase) {
         result.problems.add('Installer mods need the game\'s base files. Open Base game files in the menu and copy them in first.');
       } else {

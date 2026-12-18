@@ -164,3 +164,10 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
 - `formats/lzma.dart` is our own LZMA1 decoder (range coder, literals, matches, reps, end marker). Tested against Python's lzma output (test/fixtures/lzma).
 - `BifFile.read(bytes, compressed: true)` and `BifFile.unpack` try, in order: 5-byte properties header, properties plus 8-byte size, bare stream with lc3 lp0 pb2, then the same until the end marker. The first that gives exactly the listed size wins. The real layout on the device is still unconfirmed.
 - The scan maps data/x.bzf to x.bif. Copy checks each 2DA starts with "2DA" and keeps per-archive warnings in the manifest, shown on the Base game files page. If nothing copies, the error lists the first problem with a hex dump.
+
+## Patching files inside the game's own modules
+- Tested with the Axoli Endar Spire Skip mod (CC0; its changes.ini is in test/fixtures). It patches end_trask01.dlg with `!Destination=modules\end_m01aa_s.rim`.
+- On the phone the game's modules are inside the main OBB, which we never change. So when a GFFList or InstallList destination is a module the mod doesn't ship, the file goes to override instead. The game reads override before modules. The mod's own readme says the same.
+- The GFF starts from: this run's override copy, then an earlier mod's output, then the game's copy inside that module (`PatchIO.baseModuleFile`), then the mod's own file.
+- Base files: the scan records every .rim/.mod/.erf in a modules folder (`BaseScan.modules`, saved as 'modules' in the manifest). `BaseFiles.moduleArchive(name)` fetches one from the OBB the first time and keeps it in base/<game>/modules/. The installer passes it to PatchRunner as `baseModule`. Base files copied before this build have no module list, so they must be copied again.
+- Mods that ship their own .mod/.erf still get it rebuilt as before (not installed yet: stage 7).

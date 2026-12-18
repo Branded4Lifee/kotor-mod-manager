@@ -6,6 +6,8 @@ import 'package:crypto/crypto.dart';
 
 import '../mods/mod.dart';
 import '../mods/mod_store.dart';
+import 'formats/erf.dart';
+import 'formats/res_type.dart';
 import 'formats/tlk.dart';
 import 'ini.dart';
 import 'namespaces.dart';
@@ -77,10 +79,26 @@ class SavedPatchLog {
 ///
 /// Output goes to `<app files>/patched/<game>/<mod id>/`.
 class PatchRunner {
-  PatchRunner(this.store, this.gameId);
+  PatchRunner(this.store, this.gameId, {this.baseModule});
 
   final ModStore store;
   final String gameId;
+
+  /// Reads one of the game's own module archives (.rim, .mod, .erf) by
+  /// file name, or gives null. Set when the app can reach the game's files.
+  final Future<Uint8List?> Function(String archive)? baseModule;
+  final _modules = <String, Map<ResKey, Uint8List>?>{};
+
+  Future<Uint8List?> _baseModuleFile(String archive, String name) async {
+    final key = ResKey.fromFileName(name);
+    if (key == null || baseModule == null) return null;
+    final a = archive.toLowerCase();
+    if (!_modules.containsKey(a)) {
+      final bytes = await baseModule!(a);
+      _modules[a] = bytes == null ? null : readModuleArchive(bytes);
+    }
+    return _modules[a]?[key];
+  }
 
   String get outDir => '${store.root}/patched/$gameId';
   String get _baseDir => '${store.root}/base/$gameId';
@@ -253,6 +271,9 @@ class _RunIO implements PatchIO {
     final f = File('${runner._baseDir}/nss/${name.toLowerCase()}');
     return await f.exists() ? f.readAsBytes() : null;
   }
+
+  @override
+  Future<Uint8List?> baseModuleFile(String archive, String name) => runner._baseModuleFile(archive, name);
 
   @override
   Future<Tlk?> dialogTlk() async {

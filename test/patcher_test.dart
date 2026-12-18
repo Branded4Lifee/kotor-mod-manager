@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -18,7 +19,11 @@ class MemIO implements PatchIO {
   final baseFiles = <String, Uint8List>{};
   final mod = <String, Uint8List>{};
   final scripts = <String, Uint8List>{};
+  final modules = <String, Map<String, Uint8List>>{};
   Tlk? tlk;
+
+  @override
+  Future<Uint8List?> baseModuleFile(String archive, String name) async => modules[archive]?[name];
 
   @override
   Future<Uint8List?> baseScript(String name) async => scripts[name];
@@ -264,5 +269,39 @@ Poisoned=7
     expect(r.override['broken.ncs'], [1, 2, 3]);
     expect(r.uncompiled, ['gone.nss']);
     expect(r.log.map((l) => l.text).join('\n'), contains('Unknown function Nope'));
+  });
+
+  test('a GFF patch aimed at one of the game\'s own modules goes to override', () async {
+    // A stand-in for Trask's conversation: 74 entries and 3 replies.
+    GffStruct entry(int i) => GffStruct(i)..set('RepliesList', GffType.list, <GffStruct>[]);
+    final dlg = Gff('DLG ', GffStruct(0xffffffff)
+      ..set('EntryList', GffType.list, [for (var i = 0; i < 74; i++) entry(i)])
+      ..set('ReplyList', GffType.list, [for (var i = 0; i < 3; i++) GffStruct(i)]));
+    final rim = Rim([ArchiveEntry(ResKey('end_trask01', ResType.fromExtension('dlg')!), dlg.write())]);
+    final archive = readModuleArchive(rim.write());
+
+    final io = MemIO()
+      ..mod['axoli_skipspire.ncs'] = Uint8List.fromList([1, 2, 3])
+      ..modules['end_m01aa_s.rim'] = {
+        for (final e in archive.entries) e.key.fileName: e.value,
+      };
+    final result = await run(File('test/fixtures/axoli_changes.ini').readAsStringSync(), io);
+
+    expect(result.log.where((l) => l.level == PatchLevel.error), isEmpty);
+    expect(result.modules, isEmpty);
+    expect(result.override.keys, containsAll(['axoli_skipspire.ncs', 'end_trask01.dlg']));
+    final out = Gff.read(result.override['end_trask01.dlg']!);
+    final replies = out.root.field('ReplyList')!.value as List<GffStruct>;
+    expect(replies, hasLength(4));
+    expect(replies.last.field('Script')!.value, 'axoli_skipspire');
+    final links = out.root.resolve('EntryList\\73\\RepliesList')!.value as List<GffStruct>;
+    expect(links, hasLength(1));
+    expect(links.single.field('Index')!.value, 3);
+  });
+
+  test('without the game\'s module, a GFF patch says to copy base files again', () async {
+    final io = MemIO()..mod['axoli_skipspire.ncs'] = Uint8List.fromList([1]);
+    final result = await run(File('test/fixtures/axoli_changes.ini').readAsStringSync(), io);
+    expect(result.log.where((l) => l.level == PatchLevel.error).single.text, contains('copy them in again'));
   });
 }

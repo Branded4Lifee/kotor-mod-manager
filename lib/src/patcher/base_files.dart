@@ -37,6 +37,10 @@ class BaseScan {
   /// BIFs), by lower-case file name. A later OBB (the patch file) wins.
   final loose = <String, FileSpot>{};
 
+  /// The game's module archives (.rim, .mod, .erf in a modules folder), by
+  /// lower-case file name. Mods that patch a file inside one read it here.
+  final modules = <String, FileSpot>{};
+
   int get looseTables => loose.keys.where((n) => n.endsWith('.2da')).length;
   int get looseScripts => loose.keys.where((n) => n.endsWith('.nss')).length;
 
@@ -138,6 +142,7 @@ class BaseFiles {
     if (scan.dialogTlk == null) scan.notes.add('No dialog.tlk found.');
     final packed = scan.bifs.values.where((s) => s.name.endsWith('.bzf')).length;
     scan.notes.add('${scan.bifs.length} BIF files found${packed > 0 ? ' ($packed of them compressed .bzf files)' : ''}.');
+    scan.notes.add('${scan.modules.length} module files found.');
     scan.notes.add('${scan.looseTables} loose 2DA tables and ${scan.looseScripts} loose scripts found.');
     if (scan.key != null) await _describeKey(scan);
     return scan;
@@ -213,6 +218,12 @@ class BaseFiles {
       scan.dialogTlk ??= spot;
     } else if (name.endsWith('.bif')) {
       scan.bifs.putIfAbsent(name, () => spot);
+    } else if (RegExp(r'\.(rim|mod|erf)$').hasMatch(name) && _inModules(spot)) {
+      if (later) {
+        scan.modules[name] = spot;
+      } else {
+        scan.modules.putIfAbsent(name, () => spot);
+      }
     } else if (name.endsWith('.bzf')) {
       // The mobile ports' compressed BIFs; chitin.key still names them .bif.
       final bif = '${name.substring(0, name.length - 4)}.bif';
@@ -231,6 +242,25 @@ class BaseFiles {
         scan.loose.putIfAbsent(name, () => spot);
       }
     }
+  }
+
+  static bool _inModules(FileSpot spot) {
+    final parts = (spot.zipEntry ?? spot.path).toLowerCase().split('/');
+    return parts.length >= 2 && parts[parts.length - 2] == 'modules';
+  }
+
+  /// The game's own copy of a module archive, such as end_m01aa_s.rim. It is
+  /// fetched from the game's files (or its OBB) the first time and kept.
+  Future<Uint8List?> moduleArchive(String name) async {
+    final cached = File('$dir/modules/${name.toLowerCase()}');
+    if (await cached.exists()) return cached.readAsBytes();
+    if (!await _manifest.exists()) return null;
+    final m = jsonDecode(await _manifest.readAsString()) as Map<String, dynamic>;
+    final spot = (m['modules'] as Map<String, dynamic>?)?[name.toLowerCase()] as Map<String, dynamic>?;
+    if (spot == null) return null;
+    await cached.parent.create(recursive: true);
+    await _fetch(FileSpot(spot['path'] as String, zipEntry: spot['zipEntry'] as String?), cached.path);
+    return cached.readAsBytes();
   }
 
   Future<void> _fetch(FileSpot spot, String dest) async {
@@ -345,6 +375,10 @@ class BaseFiles {
       'source': info.source,
       'time': info.time.toIso8601String(),
       'warnings': info.warnings,
+      'modules': {
+        for (final MapEntry(key: name, value: spot) in scan.modules.entries)
+          name: {'path': spot.path, if (spot.zipEntry != null) 'zipEntry': spot.zipEntry},
+      },
     }));
     final old = Directory(dir);
     if (await old.exists()) await old.delete(recursive: true);

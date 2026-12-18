@@ -28,6 +28,10 @@ abstract class PatchIO {
 
   /// A script source file from the game (nwscript.nss or an include), or null.
   Future<Uint8List?> baseScript(String name);
+
+  /// The game's own copy of [name] inside the module archive [archive]
+  /// (such as end_m01aa_s.rim), or null.
+  Future<Uint8List?> baseModuleFile(String archive, String name);
 }
 
 /// One line of the install log.
@@ -205,6 +209,13 @@ class Patcher {
       _tables.remove(name);
       _gffs.remove(name);
       info('Installed $name');
+    } else if (dest.startsWith('modules/') && !await _modHasArchive(dest.substring('modules/'.length))) {
+      // The game's own module, which can't be rebuilt on the phone (it's in
+      // the OBB). Override wins over modules, so the file goes there.
+      result.override[name] = data;
+      _tables.remove(name);
+      _gffs.remove(name);
+      info('Installed $name into override in place of ${dest.substring('modules/'.length)} (override comes before modules)');
     } else if (dest.startsWith('modules/') && (dest.endsWith('.mod') || dest.endsWith('.erf'))) {
       final archive = await _archive(dest.substring('modules/'.length));
       final key = ResKey.fromFileName(name) ?? (throw PatchError('$name has an unknown file type'));
@@ -221,6 +232,11 @@ class Patcher {
       warn('$name goes to "$dest", which the app can\'t install to yet; skipped');
     }
   }
+
+  /// Whether [name] is a module the mod ships (or this run already made),
+  /// as opposed to one of the game's own modules.
+  Future<bool> _modHasArchive(String name) async =>
+      _archives.containsKey(name) || result.modules.containsKey(name) || await io.modFile(name) != null;
 
   Future<Erf> _archive(String name) async {
     final have = _archives[name];
@@ -402,6 +418,18 @@ class Patcher {
             await io.inOverride(name) ??
             await io.modFile(source) ??
             (throw PatchError('$name isn\'t in override or the mod')));
+      } else if (dest.startsWith('modules/') && !await _modHasArchive(dest.substring('modules/'.length))) {
+        // A file inside one of the game's own modules. The module lives in
+        // the OBB and isn't rebuilt; the patched copy goes to override,
+        // which the game reads before its modules.
+        final module = dest.substring('modules/'.length);
+        gff = _gffs[name] ??= Gff.read(result.override[name] ??
+            await io.inOverride(name) ??
+            await io.baseModuleFile(module, name) ??
+            await io.modFile(source) ??
+            (throw PatchError('$name isn\'t in the mod, and the game\'s copy in $module couldn\'t be read. '
+                'Open Base game files and copy them in again.')));
+        info('$name comes from $module and goes to override (override comes before modules)');
       } else if (dest.startsWith('modules/')) {
         archive = await _archive(dest.substring('modules/'.length));
         final rk = ResKey.fromFileName(name) ?? (throw PatchError('$name has an unknown file type'));

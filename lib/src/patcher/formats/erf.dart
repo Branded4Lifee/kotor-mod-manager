@@ -187,3 +187,10 @@ class Rim {
     return w.toBytes();
   }
 }
+
+/// The resources of a module archive, either a RIM or an ERF/MOD.
+Map<ResKey, Uint8List> readModuleArchive(Uint8List bytes) {
+  final sig = readSignature(bytes);
+  final entries = sig.type == 'RIM ' ? Rim.read(bytes).entries : Erf.read(bytes).entries;
+  return {for (final e in entries) e.key: e.data};
+}
