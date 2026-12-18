@@ -275,3 +275,9 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
   builds put in files/streammusic etc. `game_tools.check` marks OBB keys missing when `holds()` fails.
 - Movies still go to files/movies, which the game doesn't read; decide after OBB test 2 (logo swap).
 - Tests: test/obb_mods_test.dart (fake device bridge), test/obb_test_test.dart.
+
+### OBB test 3 (real track)
+Test 2: the tone played in game, the main menu stayed silent, and the BioWare logo showed as normal.
+Test 3 puts the smallest numbered game track over 150 KB (taken from the player's main OBB) under every music name in the patch OBB, so the same piece plays everywhere.
+It also lists the sound format of that track and of up to 12 tracks that aren't plain numbers, read from their headers.
+If the menu then plays that track, our generated WAV was the problem. If the menu stays silent, the menu reads its music some other way.

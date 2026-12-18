@@ -16,23 +16,30 @@ class ObbTestResult {
   /// Logo movies in the patch OBB swapped for the legal notice.
   final logos = <String>[];
 
-  /// Every music name the tone went under.
+  /// Every music name the test track went under.
   final musicNames = <String>[];
+
+  /// The game's own track used under every music name.
+  String? donor;
+
+  /// The sound format of the donor and of the tracks that aren't plain
+  /// track numbers, as read from the main OBB.
+  final formats = <String>[];
   final notes = <String>[];
 }
 
 /// Checks whether the game reads music and movies added to its patch OBB.
 ///
 /// The original patch OBB is copied into the app first and kept there. A copy
-/// of it gets a steady tone under the name of every music track in the main
-/// OBB (longer for names that aren't plain track numbers, which may be the
-/// menu theme), and the legal notice in place of the Aspyr and BioWare logo
+/// of it gets one short track of the game's own music under the name of every
+/// music track in the main OBB, so the same piece plays everywhere if the game
+/// reads the patch OBB there, the menu included, and the legal notice in place of the Aspyr and BioWare logo
 /// movies, which are in the patch OBB, and under the name of the opening
 /// movie, which is only in the main OBB. The copy then replaces the patch OBB.
 /// [restore] puts the kept original back.
 ///
-/// The tone is generated here and the legal notice comes from the player's
-/// own OBB, so nothing from the game is shipped.
+/// The track and the legal notice come from the player's own OBBs, so nothing
+/// from the game is shipped.
 class ObbTest {
   ObbTest(this.bridge, this.store, this.game, this.package);
 
@@ -113,13 +120,32 @@ class ObbTest {
         result.notes.add('$compressed of ${existing.length} files in the patch OBB are compressed; the test files are not.');
       }
 
-      final add = <String, Uint8List>{};
-      final shortTone = toneWav8(seconds: 30);
-      final longTone = toneWav8(seconds: 90);
+      final add = <String, Object>{};
+      final donor = _pickDonor(mainEntries);
+      if (donor == null) throw const FileSystemException('Couldn\'t find a music track in the main OBB to test with');
+      result.donor = donor.name.split('/').last;
+      final donorFile = File('${_dir.path}/donor.wav');
+      progress('Copying ${result.donor} from the main OBB');
+      await bridge.zipExtract(main, donor.name, donorFile.path);
+      result.formats.add('${result.donor}: ${await describeWav(donorFile)}');
       for (final t in tracks) {
         final base = t.split('/').last;
-        add[t] = RegExp(r'^[0-9]').hasMatch(base) ? shortTone : longTone;
+        add[t] = donorFile;
         result.musicNames.add(base);
+      }
+      final named = [for (final t in tracks) if (!RegExp(r'^[0-9]').hasMatch(t.split('/').last)) t];
+      for (final t in named.take(12)) {
+        final base = t.split('/').last;
+        progress('Reading the format of $base');
+        final f = File('${_dir.path}/probe.wav');
+        try {
+          await bridge.zipExtract(main, t, f.path);
+          result.formats.add('$base: ${await describeWav(f)}');
+        } on Exception {
+          result.formats.add('$base: couldn\'t read it');
+        } finally {
+          if (await f.exists()) await f.delete();
+        }
       }
       String? legal;
       for (final e in existing) {
@@ -180,8 +206,67 @@ class ObbTest {
       rethrow;
     } finally {
       if (await work.exists()) await work.delete();
+      final d = File('${_dir.path}/donor.wav');
+      if (await d.exists()) await d.delete();
     }
     return result;
+  }
+
+  /// The smallest numbered music track over 150 KB, so it's real music but
+  /// quick to copy. Falls back to the smallest track of any name.
+  static ({String name, int size})? _pickDonor(List<({String name, int size})> entries) {
+    final music = [
+      for (final e in entries)
+        if (e.name.toLowerCase().startsWith('streammusic/') && e.name.toLowerCase().endsWith('.wav')) e
+    ]..sort((a, b) => a.size.compareTo(b.size));
+    bool numbered(String n) => RegExp(r'^[0-9]').hasMatch(n.split('/').last);
+    return music.where((e) => e.size > 150000 && numbered(e.name)).firstOrNull ??
+        music.where((e) => e.size > 150000).firstOrNull ??
+        music.lastOrNull;
+  }
+
+  /// A short description of a WAV file's sound format, read from its header.
+  static Future<String> describeWav(File f) async {
+    final raf = await f.open();
+    try {
+      final head = await raf.read(512);
+      return describeWavHeader(head, await f.length());
+    } finally {
+      await raf.close();
+    }
+  }
+
+  static String describeWavHeader(Uint8List head, int size) {
+    final kb = '${(size / 1024).round()} KB';
+    String tag(int at) => at + 4 <= head.length ? String.fromCharCodes(head.sublist(at, at + 4)) : '';
+    if (head.length >= 3 && head[0] == 0x49 && head[1] == 0x44 && head[2] == 0x33) return 'MP3 (ID3), $kb';
+    if (tag(0) != 'RIFF' || tag(8) != 'WAVE') {
+      // Look for an MP3 frame start or a RIFF header further in.
+      for (var i = 0; i + 1 < head.length; i++) {
+        if (head[i] == 0xFF && (head[i + 1] & 0xE0) == 0xE0) return 'not a plain WAV, MP3 data at byte $i, $kb';
+      }
+      return 'not a plain WAV, starts ${tag(0)}, $kb';
+    }
+    final b = ByteData.sublistView(head);
+    var at = 12;
+    final chunks = <String>[];
+    String? fmt;
+    while (at + 8 <= head.length) {
+      final id = tag(at);
+      final len = b.getUint32(at + 4, Endian.little);
+      chunks.add('$id($len)');
+      if (id == 'fmt ' && at + 24 <= head.length) {
+        final codec = b.getUint16(at + 8, Endian.little);
+        final ch = b.getUint16(at + 10, Endian.little);
+        final rate = b.getUint32(at + 12, Endian.little);
+        final bits = b.getUint16(at + 22, Endian.little);
+        final kind = switch (codec) { 1 => 'PCM', 2 => 'MS ADPCM', 17 => 'IMA ADPCM', 85 => 'MP3', _ => 'codec $codec' };
+        fmt = '$kind ${ch == 1 ? 'mono' : '$ch channels'} $rate Hz ${bits}-bit';
+      }
+      if (id == 'data') break;
+      at += 8 + len + (len & 1);
+    }
+    return '${fmt ?? 'no format block'}, ${chunks.join(' ')}, $kb';
   }
 
   /// Puts the kept original patch OBB back and deletes the kept copy.

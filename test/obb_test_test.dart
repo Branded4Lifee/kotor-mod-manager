@@ -70,4 +70,12 @@ void main() {
     expect(w.length, 58 + 22050);
     expect(d.getUint32(4, Endian.little), w.length - 8);
   });
+
+  test('describeWavHeader reads the tone format', () {
+    final t = ObbTest.toneWav8(seconds: 1);
+    final d = ObbTest.describeWavHeader(t.sublist(0, 512), t.length);
+    expect(d, contains('PCM mono 22050 Hz 8-bit'));
+    expect(d, contains('fact(4)'));
+    expect(ObbTest.describeWavHeader(Uint8List.fromList([0x49, 0x44, 0x33, 3]), 2048), startsWith('MP3'));
+  });
 }
