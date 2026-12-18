@@ -6,6 +6,8 @@ import 'package:kotor_mod_manager/src/games.dart';
 import 'package:kotor_mod_manager/src/mods/mod_store.dart';
 import 'package:kotor_mod_manager/src/mods/obb_mods.dart';
 import 'package:kotor_mod_manager/src/mods/zip_rebuild.dart';
+import 'package:kotor_mod_manager/src/patcher/formats/erf.dart';
+import 'package:kotor_mod_manager/src/patcher/formats/res_type.dart';
 import 'package:kotor_mod_manager/src/shizuku_bridge.dart';
 
 /// Device storage kept in a temp folder.
@@ -76,6 +78,19 @@ void main() {
     await mods.sync({}, (_) {});
     expect(File(patchLocal).readAsBytesSync(), original);
     expect(await mods.record(), isNull);
+  });
+
+  test('game areas go in as their .rim pair, other files as they are', () async {
+    final mod = File('${tmp.path}/end_m01aa.mod')
+      ..writeAsBytesSync(Erf(entries: [ArchiveEntry(ResKey.fromFileName('module.ifo')!, Uint8List.fromList([9]))]).write());
+    final tlk = File('${tmp.path}/dialog.tlk')..writeAsBytesSync([1, 2]);
+    final mods = ObbMods(bridge, store, game, pkg);
+    await mods.sync({
+      'modules/end_m01aa.mod': (source: mod.path, tag: 'a:1'),
+      'dialog.tlk': (source: tlk.path, tag: 'a:2'),
+    }, (_) {});
+    expect((await names())..sort(), ['dialog.tlk', 'modules/end_m01aa.rim', 'modules/end_m01aa_s.rim', 'movies/legal.bik']);
+    expect(await mods.holds(['modules/end_m01aa.mod', 'dialog.tlk']), isTrue);
   });
 
   test('a game update becomes the new original', () async {

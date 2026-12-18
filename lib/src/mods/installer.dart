@@ -67,16 +67,25 @@ class Installer {
       }
     }
     final files = filesDir(storageRoots.first, package);
-    // Earlier builds copied game areas in as .mod files, which the Android
-    // game doesn't read. Remove those, and put the area in again as .rim files.
-    for (final key in installed.keys.where(isModuleModKey).toList()) {
-      final rim = await bridge.stat('$files/${rimKeysOf(key).first}');
-      if (rim['exists'] == true) continue;
-      final old = await bridge.stat('$files/$key');
-      if (old['exists'] == true && (old['size'] as num).toInt() == installed[key]!.size) {
-        await bridge.delete('$files/$key');
+    // Earlier builds put game areas, movies, lip-sync and dialog.tlk in the
+    // files folder, where the game doesn't use them. They go into the patch
+    // OBB now, so clear out the copies the app put there.
+    for (final key in installed.keys.where(isObbKey).toList()) {
+      final paths = [
+        if (isModuleModKey(key)) ...[for (final k in rimKeysOf(key)) '$files/$k', '$files/$key'] else
+          key == 'dialog.tlk' ? '$folder/$key' : '$files/$key',
+      ];
+      for (final path in paths) {
+        final st = await bridge.stat(path);
+        if (st['exists'] != true) continue;
+        await bridge.delete(path);
+        final rel = path.substring(files.length + 1);
+        final backup = File(store.backupPath(game.id, rel.startsWith('${game.modFolder}/') ? key : rel));
+        if (await backup.exists()) {
+          await bridge.copyIn(path, backup.path);
+          await backup.delete();
+        }
       }
-      installed[key] = installed[key]!.copyWith(sha1: SyncPlan.missing);
     }
     final plan = SyncPlan.build(store.mods, installed, patched: patched);
     // A bare name goes to override; `modules/x.mod`, `streammusic/y.wav`
@@ -214,15 +223,7 @@ class Installer {
     }
 
     if (obbStep) {
-      await step('Updating music, sound and voice in the patch OBB', () async {
-        if (obbRecord == null) {
-          // Builds before the OBB route put these in the files folder, where
-          // the game doesn't read them. Clear out any the app put there.
-          for (final e in installed.entries.where((e) => isObbKey(e.key))) {
-            final st = await bridge.stat('$files/${e.key}');
-            if (st['exists'] == true && st['size'] == e.value.size) await bridge.delete('$files/${e.key}');
-          }
-        }
+      await step('Updating the game\'s patch OBB', () async {
         await obb.sync({
           for (final w in obbWanted.values)
             w.name: (source: w.source ?? store.filePath(w.mod, w.file), tag: '${w.mod.id}:${w.file.sha1}'),

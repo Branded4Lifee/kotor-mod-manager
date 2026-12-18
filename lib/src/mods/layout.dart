@@ -78,13 +78,16 @@ const skippedReasons = <String, String>{
 }
 
 /// Folders the Android game only reads from its OBB. Mod files for these go
-/// into the patch OBB (see obb_mods.dart); the phone tests showed the game
-/// ignores them in its files folder, and that music added to the patch OBB
-/// plays in game.
-const obbFolders = {'streammusic', 'streamsounds', 'streamwaves', 'streamvoice'};
+/// into the patch OBB (see obb_mods.dart). Phone tests showed the game
+/// ignores music, sound, voice and movies in its files folder, and plays
+/// music added to the patch OBB. Game areas in the files folder didn't take
+/// effect either (Jedi from the Start, Dec 18), so areas and lip-sync go to
+/// the patch OBB too.
+const obbFolders = {'streammusic', 'streamsounds', 'streamwaves', 'streamvoice', 'modules', 'movies', 'lips'};
 
-/// True for an install key that goes into the patch OBB.
-bool isObbKey(String key) => obbFolders.contains(folderOfKey(key));
+/// True for an install key that goes into the patch OBB. dialog.tlk does
+/// too: the game keeps its own at the top of its main OBB.
+bool isObbKey(String key) => obbFolders.contains(folderOfKey(key)) || key == 'dialog.tlk';
 
 /// The game folder an install key goes to: `override` for a bare name.
 String folderOfKey(String key) {

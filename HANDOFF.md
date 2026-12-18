@@ -383,3 +383,9 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - The game folder report showed Jedi from the Start's 18 areas in `files/modules` as `.rim` pairs (and the game's working copy `currentgame/end_m01aa.rim` matches the mod's area files), but the opening class choices still didn't show. Those choices are 6 new dialog.tlk lines; the Android game keeps dialog.tlk in its main OBB, and nothing shows it reads `override/dialog.tlk`.
 - Patcher: `newLines` records the text of every line a mod appends or replaces. Before a GFF is written, `_inline` sets any LocString pointing at one of those lines to strref -1 with the text as English male and female strings. dialog.tlk still goes into override too.
 - Not covered: 2DA cells that point at new lines (e.g. new base item names), and base-game files that use a replaced line the mod doesn't patch. Those need dialog.tlk itself, which would mean the patch OBB (ask first).
+
+### Game areas, movies, lip-sync and dialog.tlk go into the patch OBB (Dec 18)
+- With the `.rim` pair in `files/modules` and the dialog lines written into the dialogs, Trask still woke the player (Jedi from the Start). The user then said yes to changing the patch OBB, and the main OBB if needed, for this and future mods (originals kept for uninstall).
+- `layout.dart`: `obbFolders` now also has `modules`, `movies` and `lips`, and `isObbKey('dialog.tlk')` is true. `ObbMods.sync` writes a `modules/<name>.mod` key as the `.rim` pair, other non-audio files as they are; only `stream*` files go through `AudioFix`.
+- Installer: on Apply, copies of these keys that earlier builds put in the files folder (including the `.rim` pair and `override/dialog.tlk`) are deleted, restoring any backup.
+- Next if the game still ignores them: the same files in the main OBB (approved), or check whether `modules/` in the patch OBB is read at all (the Area check in the folder report shows which copy the game loaded).

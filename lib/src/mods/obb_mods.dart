@@ -5,6 +5,7 @@ import '../games.dart';
 import '../shizuku_bridge.dart';
 import 'audio_fix.dart';
 import 'mod_store.dart';
+import 'module_convert.dart';
 import 'zip_rebuild.dart';
 
 /// What the patch OBB holds now, as the app last wrote it.
@@ -46,8 +47,10 @@ class ObbRecord {
 /// hash) that changes when the file does.
 typedef ObbFile = ({String source, String tag});
 
-/// Puts mod music, sound and voice files into the game's patch OBB, the only
-/// place the Android game reads them from.
+/// Puts mod music, sound, voice, movies, lip-sync, game areas and
+/// dialog.tlk into the game's patch OBB, the only place the Android game
+/// reads them from. Game area .mod files go in as the .rim pair the game
+/// uses (see module_convert.dart).
 ///
 /// The first time, the original patch OBB is copied into the app and kept.
 /// Every change after that builds a new patch OBB from the kept original
@@ -199,13 +202,24 @@ class ObbMods {
 
     final work = File('${_dir.path}/work.obb');
     try {
-      progress('Getting ${wanted.length} mod audio files ready for the game');
+      progress('Getting ${wanted.length} mod files ready for the game');
       final names = await _gameNames(dir);
       final cache = Directory('${_dir.path}/audio');
       final files = <String, Object>{};
       final used = <String>{};
       for (final e in wanted.entries) {
+        if (isModuleModKey(e.key)) {
+          final split = splitModule(await File(e.value.source).readAsBytes());
+          final keys = rimKeysOf(e.key);
+          files[obbNameOf(keys[0], names)] = split.main;
+          files[obbNameOf(keys[1], names)] = split.s;
+          continue;
+        }
         final name = obbNameOf(e.key, names);
+        if (!name.toLowerCase().startsWith('stream')) {
+          files[name] = File(e.value.source);
+          continue;
+        }
         final ready = await AudioFix.prepare(File(e.value.source), cache, e.value.tag.replaceAll(':', '_'));
         used.add(ready.path);
         files[name] = ready;
