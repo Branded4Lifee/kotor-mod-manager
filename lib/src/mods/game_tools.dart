@@ -5,6 +5,7 @@ import '../shizuku_bridge.dart';
 import 'installer.dart';
 import 'mod_store.dart';
 import 'layout.dart';
+import 'obb_mods.dart';
 import 'sync_plan.dart';
 
 /// What [GameTools.check] found in the game's mod folder.
@@ -56,12 +57,17 @@ class GameTools {
       }
     }
     final files = filesDir(storageRoots.first, package);
+    final obbKeys = installed.keys.where(isObbKey).toList();
+    final obbOk = obbKeys.isEmpty || await ObbMods(bridge, store, game, package).holds(obbKeys);
     for (final entry in installed.entries.toList()) {
-      // Files in modules, movies, streammusic and the other folders are
-      // looked up one by one; override is listed once.
+      // Files in modules, movies and the other folders are looked up one by
+      // one; override is listed once. Music, sound and voice are in the
+      // patch OBB, which is checked as a whole.
       int? size = onDisk[entry.key];
-      if (entry.key.contains('/')) {
-        final st = await bridge.stat('$files/${gamePathOf(entry.key)}');
+      if (isObbKey(entry.key)) {
+        size = obbOk ? entry.value.size : null;
+      } else if (entry.key.contains('/')) {
+        final st = await bridge.stat('$files/${entry.key}');
         size = st['exists'] == true ? (st['size'] as num).toInt() : null;
       }
       if (size == null) {

@@ -8,6 +8,7 @@ import '../patcher/base_files.dart';
 import '../shizuku_bridge.dart';
 import 'layout.dart';
 import 'mod_store.dart';
+import 'obb_mods.dart';
 import 'sync_plan.dart';
 
 /// What one apply did.
@@ -64,8 +65,16 @@ class Installer {
     final files = filesDir(storageRoots.first, package);
     // A bare name goes to override; `modules/x.mod`, `streammusic/y.wav`
     // and so on go to that folder under the game's files folder.
-    String pathOf(String key) => key.contains('/') ? '$files/${gamePathOf(key)}' : '$folder/$key';
-    final total = plan.deletes.length + plan.copies.length;
+    String pathOf(String key) => key.contains('/') ? '$files/$key' : '$folder/$key';
+    // Music, sound and voice go into the patch OBB in one step at the end;
+    // everything else is copied file by file.
+    final fileCopies = [for (final w in plan.copies) if (!isObbKey(w.name)) w];
+    final fileDeletes = [for (final n in plan.deletes) if (!isObbKey(n)) n];
+    final obbWanted = {for (final w in plan.wanted.values) if (isObbKey(w.name)) w.name: w};
+    final obb = ObbMods(bridge, store, game, package);
+    final obbRecord = await obb.record();
+    final obbStep = obbWanted.isNotEmpty || obbRecord != null || installed.keys.any(isObbKey);
+    final total = fileDeletes.length + fileCopies.length + (obbStep ? 1 : 0);
     var done = 0;
 
     Future<void> step(String message, Future<void> Function() action) async {
@@ -84,8 +93,8 @@ class Installer {
     }
 
     final dirs = {
-      if (total > 0) folder,
-      for (final w in plan.copies)
+      if (fileCopies.isNotEmpty || fileDeletes.isNotEmpty) folder,
+      for (final w in fileCopies)
         if (w.name.contains('/')) pathOf(w.name).substring(0, pathOf(w.name).lastIndexOf('/')),
     };
     for (final d in dirs) {
@@ -95,7 +104,7 @@ class Installer {
       }
     }
 
-    for (final name in plan.deletes) {
+    for (final name in fileDeletes) {
       await step('Removing $name', () async {
         final record = installed[name]!;
         final path = pathOf(name);
@@ -121,7 +130,7 @@ class Installer {
       });
     }
 
-    for (final w in plan.copies) {
+    for (final w in fileCopies) {
       await step('Copying ${w.name}', () async {
         final path = pathOf(w.name);
         var backedUp = installed[w.name]?.backedUp ?? false;
@@ -142,6 +151,29 @@ class Installer {
           backedUp: backedUp,
         );
         result.copied++;
+      });
+    }
+
+    if (obbStep) {
+      await step('Updating music, sound and voice in the patch OBB', () async {
+        if (obbRecord == null) {
+          // Builds before the OBB route put these in the files folder, where
+          // the game doesn't read them. Clear out any the app put there.
+          for (final e in installed.entries.where((e) => isObbKey(e.key))) {
+            final st = await bridge.stat('$files/${e.key}');
+            if (st['exists'] == true && st['size'] == e.value.size) await bridge.delete('$files/${e.key}');
+          }
+        }
+        await obb.sync({
+          for (final w in obbWanted.values)
+            w.name: (source: w.source ?? store.filePath(w.mod, w.file), tag: '${w.mod.id}:${w.file.sha1}'),
+        }, (m) => onProgress(done, total, m));
+        installed.removeWhere((name, _) => isObbKey(name));
+        for (final w in obbWanted.values) {
+          installed[w.name] = InstalledFile(modId: w.mod.id, sha1: w.file.sha1, size: w.file.size);
+        }
+        result.copied += plan.copies.where((w) => isObbKey(w.name)).length;
+        result.removed += plan.deletes.where(isObbKey).length;
       });
     }
 

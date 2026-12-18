@@ -39,9 +39,10 @@ class ZipRebuilder {
   }
 
   /// Writes [dest]: everything in [src] except the names in [files], then
-  /// [files] (name in the zip to bytes). Returns the names that replaced a
-  /// file already in [src].
-  static Future<List<String>> rebuild(String src, String dest, Map<String, Uint8List> files) async {
+  /// [files] (name in the zip to its bytes as a [Uint8List], or a [File] to
+  /// read them from). Returns the names that replaced a file already in
+  /// [src].
+  static Future<List<String>> rebuild(String src, String dest, Map<String, Object> files) async {
     final replacing = {for (final n in files.keys) n.toLowerCase()};
     final input = await File(src).open();
     final output = await File(dest).open(mode: FileMode.write);
@@ -84,17 +85,35 @@ class ZipRebuilder {
       }
       for (final f in files.entries) {
         final name = Uint8List.fromList(f.key.codeUnits);
-        final data = f.value;
-        final crc = crc32(data);
-        await output.writeFrom(_header(_localSig, 30, name.length, data.length, crc));
+        final source = f.value;
+        final int size;
+        final int crc;
+        if (source is Uint8List) {
+          size = source.length;
+          crc = crc32(source);
+        } else if (source is File) {
+          size = await source.length();
+          crc = await _fileCrc(source);
+        } else {
+          throw ArgumentError('Not bytes or a file: ${f.key}');
+        }
+        await output.writeFrom(_header(_localSig, 30, name.length, size, crc));
         await output.writeFrom(name);
-        await output.writeFrom(data);
-        final record = _header(_cdSig, 46, name.length, data.length, crc);
+        if (source is Uint8List) {
+          await output.writeFrom(source);
+        } else {
+          final copied = await (source as File).openRead().fold<int>(0, (n, part) {
+            output.writeFromSync(part);
+            return n + part.length;
+          });
+          if (copied != size) throw FileSystemException('The file changed while it was copied', source.path);
+        }
+        final record = _header(_cdSig, 46, name.length, size, crc);
         ByteData.sublistView(record).setUint32(42, at, Endian.little);
         newDir
           ..add(record)
           ..add(name);
-        at += 30 + name.length + data.length;
+        at += 30 + name.length + size;
         count++;
         _checkSize(at);
       }
@@ -207,11 +226,13 @@ class ZipRebuilder {
     return t;
   }();
 
-  static int crc32(List<int> bytes) {
-    var c = 0xFFFFFFFF;
+  static int crc32(List<int> bytes, [int start = 0]) {
+    var c = start ^ 0xFFFFFFFF;
     for (final b in bytes) {
       c = _table[(c ^ b) & 0xFF] ^ (c >> 8);
     }
     return c ^ 0xFFFFFFFF;
   }
+
+  static Future<int> _fileCrc(File f) => f.openRead().fold<int>(0, (crc, part) => crc32(part, crc));
 }

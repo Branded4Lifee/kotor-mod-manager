@@ -33,6 +33,25 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('reads added files from disk', () async {
+    final dir = await Directory.systemTemp.createTemp('ziprebuild');
+    final empty = File('${dir.path}/empty.zip');
+    await empty.writeAsBytes(Uint8List.fromList([0x50, 0x4b, 0x05, 0x06, ...List.filled(18, 0)]));
+    final song = File('${dir.path}/song.wav');
+    await song.writeAsBytes(List.generate(300000, (i) => i % 251));
+    final out = '${dir.path}/out.zip';
+    await ZipRebuilder.rebuild(empty.path, out, {'streammusic/mus_a.wav': song});
+    final e = (await ZipRebuilder.entries(out)).single;
+    expect(e.size, 300000);
+    final bytes = await File(out).readAsBytes();
+    final start = 30 + 'streammusic/mus_a.wav'.length;
+    expect(bytes.sublist(start, start + 300000), await song.readAsBytes());
+    // The CRC in the header matches the data, also when read in parts.
+    final crc = ByteData.sublistView(bytes).getUint32(14, Endian.little);
+    expect(crc, ZipRebuilder.crc32(await song.readAsBytes()));
+    await dir.delete(recursive: true);
+  });
+
   test('crc32 matches the standard value', () {
     expect(ZipRebuilder.crc32('123456789'.codeUnits), 0xCBF43926);
   });

@@ -141,9 +141,10 @@ void main() {
     expect(m.layout.needsChoice, isFalse);
     expect(folderOfKey('plc_x.utp'), 'override');
     expect(folderOfKey('modules/myarea.mod'), 'modules');
-    expect(gamePathOf('streammusic/mus_area.wav'), 'STREAMMUSIC/mus_area.wav');
-    expect(gamePathOf('streamwaves/end_m01aa/end_trask01_0.wav'), 'STREAMWAVES/end_m01aa/end_trask01_0.wav');
-    expect(gamePathOf('modules/myarea.mod'), 'modules/myarea.mod');
+    expect(isObbKey('streammusic/mus_area.wav'), isTrue);
+    expect(isObbKey('streamwaves/end_m01aa/end_trask01_0.wav'), isTrue);
+    expect(isObbKey('modules/myarea.mod'), isFalse);
+    expect(isObbKey('k_area.2da'), isFalse);
   });
 
   test('a wav outside a sound folder still goes to override', () {

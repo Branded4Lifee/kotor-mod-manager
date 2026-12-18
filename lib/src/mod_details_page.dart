@@ -116,7 +116,8 @@ class _ModDetailsPageState extends State<ModDetailsPage> {
           const SizedBox(height: 8),
           Text(switch (layout.kind) {
             ModKind.loose => 'Loose-file mod. Its files are copied into the game\'s override folder, and into '
-                'its modules, movies, music, sound and lips folders when it has files for those.',
+                'its modules, movies and lips folders when it has files for those. Music, sound and voice go '
+                'into the game\'s patch OBB, with the original kept in the app.',
             ModKind.patcher => 'This mod uses an installer (a changes.ini). The app runs it on Apply, starting '
                 'from the game\'s base files, and copies what it makes into override.',
             ModKind.unsupported => 'This archive has no files that the game loads.',

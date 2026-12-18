@@ -259,3 +259,19 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
   every music name.
 - CI: the concurrency group now includes the event name, so a push run no longer cancels a hand-started
   APK build.
+
+### Music, sound and voice mods go into the patch OBB (user said yes, 2026-12-18)
+
+- `layout.dart`: `obbFolders` = streammusic, streamsounds, streamwaves, streamvoice; `isObbKey(key)`.
+  `gamePathOf`/capital folders removed (shared storage is case-insensitive).
+- `obb_mods.dart` `ObbMods.sync(wanted)`: first time keeps the original patch OBB in
+  `<app>/obb_mods/<game>/<patchName>` + `record.json` (patchName, originalSize, writtenSize, entries
+  name→"modId:sha1"). Each change rebuilds from the kept original plus wanted files (ZipRebuilder reads
+  File sources streaming), copies in, checks size. Empty wanted → original goes back, kept copy deleted.
+  Patch OBB with another name or size than written → treated as a game update: becomes the new original.
+  Refuses while the OBB test is in; the OBB test refuses while mod audio is in.
+- `installer.dart`: OBB keys skip the per-file copy/delete; one "Updating music, sound and voice in the
+  patch OBB" step syncs all wanted OBB keys, then records them. First run deletes leftovers that older
+  builds put in files/streammusic etc. `game_tools.check` marks OBB keys missing when `holds()` fails.
+- Movies still go to files/movies, which the game doesn't read; decide after OBB test 2 (logo swap).
+- Tests: test/obb_mods_test.dart (fake device bridge), test/obb_test_test.dart.

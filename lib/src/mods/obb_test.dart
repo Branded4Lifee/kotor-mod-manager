@@ -67,6 +67,10 @@ class ObbTest {
     if (await current() != null) {
       throw const FileSystemException('The OBB test is already in. Put the original OBB back first.');
     }
+    if (await File('${store.root}/obb_mods/${game.id}/record.json').exists()) {
+      throw const FileSystemException(
+          'Mod music is in the patch OBB. Switch off music, sound and voice mods and Apply before running this test.');
+    }
     final result = ObbTestResult();
     final dir = obbDir(storageRoots.first, package);
     final files = [for (final f in await bridge.list(dir)) if (!f.isDir) f.name];
