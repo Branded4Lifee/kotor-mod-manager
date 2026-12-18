@@ -94,6 +94,7 @@ class MainActivity : FlutterActivity() {
             "requestPermission" -> requestPermission(result)
             "bind" -> bind(result)
             "packages" -> result.success(packages(call.argument<List<String>>("names") ?: emptyList()))
+            "apkInfo" -> result.success(apkInfo(call.argument<String>("name") ?: ""))
             "list", "zipList" -> {
                 val path = call.argument<String>("path")
                 if (path == null) result.error("BAD_ARGS", "path is required", null)
@@ -315,6 +316,22 @@ class MainActivity : FlutterActivity() {
                 info.versionName ?: "installed"
             }.getOrNull()
         }
+
+    /** Where an installed app's APK files and native libraries are, for reading only. */
+    private fun apkInfo(name: String): Map<String, Any?>? =
+        runCatching {
+            val app = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getApplicationInfo(name, PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getApplicationInfo(name, 0)
+            }
+            mapOf(
+                "sourceDir" to app.sourceDir,
+                "splitSourceDirs" to (app.splitSourceDirs?.toList() ?: emptyList<String>()),
+                "nativeLibraryDir" to app.nativeLibraryDir,
+            )
+        }.getOrNull()
 
     private fun isInstalled(name: String): Boolean = packages(listOf(name))[name] != null
 

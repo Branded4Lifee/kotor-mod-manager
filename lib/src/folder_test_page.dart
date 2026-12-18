@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'games.dart';
 import 'mods/folder_test.dart';
@@ -26,6 +27,7 @@ class _FolderTestPageState extends State<FolderTestPage> {
   String? _progress;
   String? _error;
   String? _done;
+  String? _report;
 
   @override
   void initState() {
@@ -80,14 +82,16 @@ class _FolderTestPageState extends State<FolderTestPage> {
           ),
           const SizedBox(height: 12),
           Text('What it does', style: title),
-          const Text('• Music: every music track gets a soft steady tone in its place.\n'
+          const Text('• Music: every music track gets a steady tone in the music folder, and a beeping tone in '
+              'override. Which one you hear shows where the game reads music from.\n'
               '• Areas: a copy of the Endar Spire module goes into the modules folder, with every dialog line '
               'changed to "${FolderTest.testLine}".\n'
               'Only new files are written, and Remove test files takes them out again.'),
           const SizedBox(height: 12),
           Text('Then', style: title),
-          const Text('1. Start KOTOR. If the main menu plays a steady tone instead of music, the music folder works.\n'
-              '2. Start a new game. When Trask talks, his lines show the test line if the modules folder works.\n'
+          const Text('1. Start KOTOR and listen to the main menu: normal music, a steady tone, or beeps.\n'
+              '2. Start a new game. Trask\'s lines show the test line if the modules folder works. Listen to the '
+              'Endar Spire\'s music too, since the menu may not use the music folder.\n'
               '3. Come back here and tap Remove test files. Your saves aren\'t touched, but don\'t keep playing '
               'with the test files in place.'),
           const SizedBox(height: 16),
@@ -101,6 +105,14 @@ class _FolderTestPageState extends State<FolderTestPage> {
                 setState(() => _result = res);
               }),
               child: const Text('Put test files in'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () => _work((t) async {
+                final text = await t.report(_say);
+                setState(() => _report = text);
+              }),
+              child: const Text('Make a game folder report'),
             ),
             const SizedBox(height: 8),
             OutlinedButton(
@@ -133,7 +145,25 @@ class _FolderTestPageState extends State<FolderTestPage> {
                 'line: ${r.hidden.join(', ')}. Switch off mods that change them and Apply, then try again.',
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
+            for (final p in r.musicPlaces) Text(p),
             for (final n in r.notes) Text(n),
+          ],
+          if (_report != null) ...[
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(child: Text('Report', style: title)),
+                TextButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: _report!));
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Report copied')));
+                  },
+                  icon: const Icon(Icons.copy),
+                  label: const Text('Copy'),
+                ),
+              ],
+            ),
+            SelectableText(_report!, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
           ],
         ],
       ),

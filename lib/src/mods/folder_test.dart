@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -10,11 +11,17 @@ import '../patcher/formats/res_type.dart';
 import '../shizuku_bridge.dart';
 import 'mod_store.dart';
 
+/// Reads a big code file on another thread so the screen stays smooth.
+Future<List<String>> _scanFile(String path) => Isolate.run(() => FolderTest.pathStrings(File(path).readAsBytesSync()));
+
 /// What [FolderTest.install] put in the game, and what to look for.
 class FolderTestResult {
   final written = <String>[];
   final notes = <String>[];
   int musicFiles = 0;
+
+  /// Music tones written, by where they went (steady, beeping).
+  final musicPlaces = <String>[];
   final dialogs = <String>[];
 
   /// Dialogs that a file in override hides, so the module test can't show
@@ -89,21 +96,36 @@ class FolderTest {
       sizes[rel] = bytes.length;
     }
 
-    // Music.
-    final tone = toneWav();
-    final tracks = <String>{};
+    // Music. The steady tone goes where the game keeps music, spelled as
+    // the OBB spells it; a beeping tone goes in override, which the game
+    // reads for other sounds. Which one plays shows the way in.
+    final steady = toneWav();
+    final beeps = toneWav(beeps: true);
+    final tracks = <String, String>{};
     for (final entries in zips.values) {
       for (final e in entries) {
-        final parts = e.name.toLowerCase().split('/');
-        if (parts.length == 2 && parts[0] == 'streammusic' && parts[1].endsWith('.wav')) tracks.add(parts[1]);
+        final parts = e.name.split('/');
+        if (parts.length == 2 && parts[0].toLowerCase() == 'streammusic' && parts[1].toLowerCase().endsWith('.wav')) {
+          tracks[parts[1].toLowerCase()] = e.name;
+        }
       }
     }
-    for (final t in tracks.toList()..sort()) {
-      progress('Writing the test tone as $t');
-      await put('streammusic/$t', tone);
+    final names = tracks.keys.toList()..sort();
+    for (final t in names) {
+      progress('Writing test tones for $t');
+      await put('streammusic/$t', steady);
+      final exact = tracks[t]!;
+      if (exact != 'streammusic/$t') await put(exact, steady);
+      await put('${game.modFolder}/$t', beeps);
     }
     result.musicFiles = tracks.length;
-    if (tracks.isEmpty) result.notes.add('No music tracks were found in the OBB, so the music test was skipped.');
+    if (names.isNotEmpty) {
+      final exactFolder = tracks.values.first.split('/').first;
+      result.musicPlaces.add('steady tone: files/streammusic${exactFolder != 'streammusic' ? ' and files/$exactFolder' : ''}');
+      result.musicPlaces.add('beeping tone: files/${game.modFolder}');
+    } else {
+      result.notes.add('No music tracks were found in the OBB, so the music test was skipped.');
+    }
 
     // Modules.
     for (final name in _modules) {
@@ -140,7 +162,7 @@ class FolderTest {
     await _record.parent.create(recursive: true);
     final before = await installed();
     await _record.writeAsString(jsonEncode({
-      'written': [...before, ...result.written],
+      'written': {...before, ...result.written}.toList(),
       'sizes': {...await _sizes(), ...sizes},
     }));
     return result;
@@ -196,8 +218,9 @@ class FolderTest {
     return rim?.write() ?? erf!.write();
   }
 
-  /// A soft 440 Hz tone, 2 seconds, 22050 Hz mono 16-bit PCM.
-  static Uint8List toneWav({double seconds = 2, int rate = 22050}) {
+  /// A soft 440 Hz tone, 2 seconds, 22050 Hz mono 16-bit PCM. With
+  /// [beeps] it sounds in short bursts instead of steadily.
+  static Uint8List toneWav({double seconds = 2, int rate = 22050, bool beeps = false}) {
     final samples = (seconds * rate).round();
     final data = ByteData(44 + samples * 2);
     void text(int at, String s) {
@@ -220,9 +243,163 @@ class FolderTest {
     text(36, 'data');
     data.setUint32(40, samples * 2, Endian.little);
     for (var i = 0; i < samples; i++) {
-      final v = sin(2 * pi * 440 * i / rate) * 6000;
+      final on = !beeps || (i * 5 ~/ rate).isEven;
+      final v = on ? sin(2 * pi * (beeps ? 880 : 440) * i / rate) * 6000 : 0.0;
       data.setInt16(44 + i * 2, v.round(), Endian.little);
     }
     return data.buffer.asUint8List();
+  }
+
+  /// Facts for working out where the game reads its files: the exact
+  /// spelling of the OBB's folders, the format of its music, what's in the
+  /// game's files folder, and path text inside the game's own code. Only
+  /// reads; nothing is changed or kept.
+  Future<String> report(void Function(String) progress) async {
+    final out = StringBuffer('Game folder report\n');
+    final obb = obbDir(storageRoots.first, package);
+    for (final f in await bridge.list(obb)) {
+      if (f.isDir) continue;
+      final path = '$obb/${f.name}';
+      List<({String name, int size})> entries;
+      try {
+        progress('Reading ${f.name}');
+        entries = await bridge.zipList(path);
+      } on Exception {
+        continue;
+      }
+      final tops = <String, int>{};
+      for (final e in entries) {
+        final i = e.name.indexOf('/');
+        final top = i < 0 ? '(top level)' : e.name.substring(0, i);
+        tops[top] = (tops[top] ?? 0) + 1;
+      }
+      out.writeln('\n${f.name}: ${tops.entries.map((e) => '${e.key} ${e.value}').join(', ')}');
+      final music = entries.where((e) => e.name.toLowerCase().startsWith('streammusic/')).toList();
+      if (music.isNotEmpty) {
+        out.writeln('Music names: ${music.take(8).map((e) => e.name).join(', ')}');
+        final smallest = music.reduce((a, b) => a.size <= b.size ? a : b);
+        final local = File('${store.root}/folder_test/head.tmp');
+        await bridge.zipExtract(path, smallest.name, local.path);
+        final bytes = await local.readAsBytes();
+        await local.delete();
+        out.writeln('${smallest.name} (${bytes.length} bytes): ${describeAudio(bytes)}');
+        out.writeln('Starts with: ${_hex(bytes, 48)}');
+      }
+      final waves = entries.where((e) => e.name.toLowerCase().startsWith('streamwaves/')).take(5);
+      if (waves.isNotEmpty) out.writeln('Voice names: ${waves.map((e) => e.name).join(', ')}');
+    }
+    out.writeln('\nGame files folder: ${(await bridge.list(_files)).map((e) => e.isDir ? '${e.name}/' : e.name).join(', ')}');
+    for (final d in ['streammusic', 'modules']) {
+      try {
+        final list = await bridge.list('$_files/$d');
+        out.writeln('files/$d: ${list.length} files, e.g. ${list.take(3).map((e) => e.name).join(', ')}');
+      } on Exception {
+        out.writeln('files/$d: not there');
+      }
+    }
+
+    final apk = await bridge.apkInfo(package);
+    if (apk == null) {
+      out.writeln('\nCouldn\'t find the game\'s app files.');
+      return out.toString();
+    }
+    final libs = <({String zip, String entry, String name})>[];
+    for (final a in [apk.apk, ...apk.splits]) {
+      try {
+        for (final e in await bridge.zipList(a)) {
+          if (e.name.startsWith('lib/') && e.name.endsWith('.so') && e.size > 1000000) {
+            libs.add((zip: a, entry: e.name, name: e.name));
+          }
+        }
+      } on Exception {
+        // Not readable.
+      }
+    }
+    final strings = <String>{};
+    final local = File('${store.root}/folder_test/lib.tmp');
+    if (libs.isEmpty && apk.libDir.isNotEmpty) {
+      try {
+        for (final e in await bridge.list(apk.libDir)) {
+          if (e.name.endsWith('.so') && e.size > 1000000) {
+            progress('Reading ${e.name}');
+            await bridge.copyOut('${apk.libDir}/${e.name}', local.path);
+            out.writeln('\nCode file: ${e.name} (${e.size} bytes)');
+            strings.addAll(await _scanFile(local.path));
+          }
+        }
+      } on Exception catch (e) {
+        out.writeln('Couldn\'t read the game\'s code files: $e');
+      }
+    }
+    for (final l in libs) {
+      progress('Reading ${l.name}');
+      await bridge.zipExtract(l.zip, l.entry, local.path);
+      out.writeln('\nCode file: ${l.name} (${await local.length()} bytes)');
+      strings.addAll(await _scanFile(local.path));
+    }
+    if (await local.exists()) await local.delete();
+    out.writeln('\nPath text in the game\'s code (${strings.length}):');
+    for (final s in strings.take(400)) {
+      out.writeln(s);
+    }
+    return out.toString();
+  }
+
+  static String _hex(Uint8List b, int n) =>
+      b.take(n).map((x) => x.toRadixString(16).padLeft(2, '0')).join(' ');
+
+  /// What kind of audio a music file holds, from its first bytes.
+  static String describeAudio(Uint8List b) {
+    if (b.length < 12) return 'too short';
+    final tag = String.fromCharCodes(b.sublist(0, 4));
+    if (tag == 'RIFF' && String.fromCharCodes(b.sublist(8, 12)) == 'WAVE') {
+      final d = ByteData.sublistView(b);
+      var at = 12;
+      while (at + 8 <= b.length) {
+        final id = String.fromCharCodes(b.sublist(at, at + 4));
+        final size = d.getUint32(at + 4, Endian.little);
+        if (id == 'fmt ' && at + 24 <= b.length) {
+          final fmt = d.getUint16(at + 8, Endian.little);
+          final name = {1: 'PCM', 2: 'MS ADPCM', 0x11: 'IMA ADPCM', 0x55: 'MP3'}[fmt] ?? 'format $fmt';
+          return 'WAV, $name, ${d.getUint16(at + 10, Endian.little)} channels, ${d.getUint32(at + 12, Endian.little)} Hz, '
+              '${d.getUint16(at + 22, Endian.little)} bits';
+        }
+        at += 8 + size + (size & 1);
+      }
+      return 'WAV with no format block';
+    }
+    if (tag.startsWith('ID3') || (b[0] == 0xff && (b[1] & 0xe0) == 0xe0)) return 'MP3';
+    if (tag == 'OggS') return 'Ogg';
+    return 'unknown';
+  }
+
+  /// Readable text in a code file that looks like a path or a game folder.
+  static List<String> pathStrings(Uint8List bytes, {int max = 600}) {
+    const words = [
+      'stream', 'music', 'override', 'module', 'movie', 'lips', 'obb', '/files', '%s/', '.wav', '.bik', '.mp3',
+      'chitin', 'dialog.tlk', 'patch.', 'main.', 'data/', 'sounds', 'voice',
+    ];
+    final found = <String>[];
+    final seen = <String>{};
+    var start = -1;
+    for (var i = 0; i <= bytes.length; i++) {
+      final c = i < bytes.length ? bytes[i] : 0;
+      if (c >= 0x20 && c < 0x7f) {
+        if (start < 0) start = i;
+        continue;
+      }
+      if (start >= 0 && i - start >= 4 && i - start <= 200) {
+        final s = String.fromCharCodes(bytes, start, i);
+        final lower = s.toLowerCase();
+        if (words.any(lower.contains) && seen.add(s)) {
+          found.add(s);
+          if (found.length >= max) break;
+        }
+      }
+      start = -1;
+    }
+    int rank(String s) => s.contains('/') || s.contains('%') ? 0 : 1;
+    found.sort((a, b) => rank(a) - rank(b));
+    return found;
   }
 }

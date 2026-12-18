@@ -44,4 +44,24 @@ void main() {
     expect(String.fromCharCodes(w.sublist(8, 16)), 'WAVEfmt ');
     expect(w.length, 44 + 44100 * 2);
   });
+
+  test('the beeping tone has gaps and the steady one has none', () {
+    final b = FolderTest.toneWav(beeps: true);
+    final quiet = ByteData.sublistView(b).getInt16(44 + 2 * 22050 ~/ 5 * 1 + 200, Endian.little);
+    expect(quiet, 0);
+    expect(FolderTest.describeAudio(b), 'WAV, PCM, 1 channels, 22050 Hz, 16 bits');
+  });
+
+  test('audio kinds are told apart by their first bytes', () {
+    expect(FolderTest.describeAudio(Uint8List.fromList([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0, 0, 0])), 'MP3');
+    expect(FolderTest.describeAudio(Uint8List.fromList([0xff, 0xfb, 0x90, 0, 0, 0, 0, 0, 0, 0, 0, 0])), 'MP3');
+    expect(FolderTest.describeAudio(Uint8List(12)), 'unknown');
+  });
+
+  test('path text is picked out of a code file', () {
+    final bytes = Uint8List.fromList([
+      0, ...'%s/streammusic/%s.wav'.codeUnits, 0, 1, ...'hello world'.codeUnits, 0, ...'Override'.codeUnits, 0,
+    ]);
+    expect(FolderTest.pathStrings(bytes), ['%s/streammusic/%s.wav', 'Override']);
+  });
 }

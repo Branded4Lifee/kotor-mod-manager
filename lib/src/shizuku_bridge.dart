@@ -83,6 +83,17 @@ class ShizukuBridge {
     return raw ?? const {};
   }
 
+  /// Where an installed app's APK files and native libraries are, or null.
+  Future<({String apk, List<String> splits, String libDir})?> apkInfo(String name) async {
+    final raw = await _channel.invokeMapMethod<String, dynamic>('apkInfo', {'name': name});
+    if (raw == null) return null;
+    return (
+      apk: raw['sourceDir'] as String,
+      splits: [for (final s in (raw['splitSourceDirs'] as List? ?? const [])) '$s'],
+      libDir: (raw['nativeLibraryDir'] as String?) ?? '',
+    );
+  }
+
   Future<List<FsEntry>> list(String path) async {
     final out = await _fs('list', {'path': path});
     return (out['entries'] as List)

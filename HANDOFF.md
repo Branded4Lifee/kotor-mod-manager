@@ -207,3 +207,13 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
   them when the size still matches. It warns when override holds one of the dialogs.
 - Not yet known on the phone: whether the game reads any of these folders from `files/`. The folder test
   answers that for music (and so likely the other stream folders) and modules. Movies aren't tested.
+
+## Folder test result 1 and music follow-up
+- Phone result (Dec 18): `files/modules` works (Trask showed the test line). The menu music did not change.
+- Second music test: steady tone in `files/streammusic` (and the OBB's exact spelling if it differs),
+  beeping tone under the same names in override. Which one plays tells where music is read from.
+- Game folder report (button on the folder test page, with Copy): OBB folder spellings and counts,
+  music names, the smallest music file's format and first bytes, the game's files folder listing, and
+  path-like text from the game's native libraries (`apkInfo` method channel gives APK, splits and lib dir;
+  libraries are read through Shizuku, scanned on another isolate, then the copy is deleted).
+- Next: pick the music route from the report and the test, then point the installer's stream folders at it.
