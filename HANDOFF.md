@@ -368,3 +368,8 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - **Android intents** (AndroidManifest): `nxm` scheme (VIEW, BROWSABLE), and VIEW/SEND for zip, 7z, rar and octet-stream. `MainActivity.keepIncoming` holds one item until Dart calls `takeIncoming`; `onNewIntent` nudges Dart with `incoming`. Download progress goes to Dart as `downloadProgress` (`ShizukuBridge.downloadProgress` stream).
 - **Not confirmed on a Nexus page**: which downloads a free account may get through the API, and the exact address of the API key settings page (`next.nexusmods.com/settings/api-keys`). Untested on a phone.
 - **Public release**: a personal key is for personal use. Before a public release, register the app with Nexus Mods (the user emails them).
+
+### Jedi from the Start, end to end (Dec 18)
+- The mod's `source/` folder (48 .nss) is the author's script source; the details page now calls these "Extra files" for installer mods and shows "What its installer does" from changes.ini (`lib/src/patcher/installer_summary.dart`).
+- `dan13_zhar.dlg` has `2DAMEMORY223=2DAMEMORY213`, but 223 is never set by `!FieldPath` (the only such line in the mod). A token with no field path on the left now just takes the right token's value and path-ness, with an info line.
+- With the user's zip (not in the repo), the whole changes.ini ran to the end with no warnings, using a fake dialog.tlk and the mod's own 2DA copies.

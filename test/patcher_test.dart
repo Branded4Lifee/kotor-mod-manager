@@ -406,6 +406,25 @@ TypeId=ListIndex
     expect(link['Index'], 2);
   });
 
+  test('GFF: a token with no field path just takes the other token, as in Jedi from the Start', () async {
+    final dlg = GffStruct()..set('EntryList', GffType.list, <GffStruct>[GffStruct()]);
+    final io = MemIO()..baseFiles['talk.dlg'] = Gff('DLG ', dlg).write();
+    final r = await run(r'''
+[GFFList]
+File0=talk.dlg
+[talk.dlg]
+AddField0=entry
+2DAMEMORY223=2DAMEMORY213
+[entry]
+FieldType=Struct
+Path=EntryList
+TypeId=ListIndex
+2DAMEMORY213=ListIndex
+''', io);
+    expect(r.failed, isFalse, reason: r.log.join('\n'));
+    expect((Gff.read(r.override['talk.dlg']!).root['EntryList'] as List), hasLength(2));
+  });
+
   test('HACKList: hex offsets and sized values', () async {
     final io = MemIO()..mod['s.ncs'] = Uint8List(8);
     final r = await run('[HACKList]\nFile0=s.ncs\n[s.ncs]\n0x1=u8:255\n2=u32:0x01020304\n', io);

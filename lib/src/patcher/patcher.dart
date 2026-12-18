@@ -552,6 +552,14 @@ class Patcher {
             warn('$name: "$k=!FieldPath" only works inside an AddField section; skipped');
             continue;
           }
+          if (_memSlot(path) case final from?) {
+            // The token on the left holds no field path, so there's no field
+            // to set: it just takes the other token's value (and path, if any).
+            memory[slot] = memory[from] ?? (throw PatchError('$name: $path is used before it\'s set (in the line $k=$path)'));
+            pathSlots.contains(from) ? pathSlots.add(slot) : pathSlots.remove(slot);
+            info('$name: $k holds no field path, so it takes the value of $path');
+            continue;
+          }
           final field = gff.root.resolve(_maybeToken(path)) ??
               (throw PatchError('$name: field "$path" not found (in the line $k=${e.value.trim()}, '
                   '$path is "${_maybeToken(path)}")'));
