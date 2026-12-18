@@ -243,8 +243,19 @@ Apply:  SyncPlan.build(mods, installed/<game>.json) -> copies + deletes
     under every `streammusic/*.wav` name from the main OBB, and legal.bik under `movies/01a.bik`
     (only in the main OBB), and replaces the patch OBB;
   - "Put the original OBB back" copies the kept original back and checks its size.
-- `lib/src/mods/zip_append.dart`: our own stored-entry zip appender. Writes new entries where the old
-  central directory was, rewrites the directory and end record, skips names already present
-  (case-insensitive), refuses zip64.
+- `lib/src/mods/zip_rebuild.dart` (replaced zip_append): our own zip rebuilder. Copies every entry of
+  the source byte for byte (compressed or not, data descriptors kept) except the names being replaced
+  (case-insensitive), then adds new stored entries, writes a new directory and end record. Refuses zip64.
 - Next: if the tone plays, music/sound/voice/movie mods install by adding entries to the patch OBB
   (with the kept original for uninstall); otherwise those mod types stay skipped.
+
+### OBB test 1 result and test 2
+
+- Result 1: the tone plays in game, so the game reads music from the patch OBB ahead of the main OBB.
+  The main menu was silent (the test file was found; likely the 20 s tone ended before the menu).
+  The legal notice under movies/01a.bik (main-only name) never showed.
+- Test 2: 30 s tone for numbered tracks, 90 s for other names (maybe the menu theme); legal.bik also
+  replaces aspyr.bik and biologo.bik inside the patch OBB (rebuild, not append); the result page lists
+  every music name.
+- CI: the concurrency group now includes the event name, so a push run no longer cancels a hand-started
+  APK build.

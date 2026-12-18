@@ -96,11 +96,14 @@ class _FolderTestPageState extends State<FolderTestPage> {
           Text('OBB music test', style: title),
           const Text('The game ignored music and movies in its folders, so this test adds them to the patch OBB '
               'instead. The original patch OBB is kept in this app first, and Put the original OBB back returns it.\n'
-              '• Music: a steady 20-second tone under the name of every music track.\n'
-              '• Movies: the legal notice under the name of the opening movie of a new game.\n'
+              '• Music: a steady tone under the name of every music track: 30 seconds for numbered tracks and '
+              '90 seconds for the others, which may include the menu theme.\n'
+              '• Movies: the legal notice in place of the Aspyr and BioWare logos, and of the opening movie of a '
+              'new game.\n'
               'It needs free space for a copy of the patch OBB, and it takes a few minutes.\n\n'
-              'Then start KOTOR and listen to the main menu: normal music or the tone? Start a new game: does the '
-              'opening movie show the legal notice? Then come back and tap Put the original OBB back.'),
+              'Then start KOTOR: does the legal notice show in place of a logo? Listen to the main menu: normal '
+              'music, the tone, or nothing? Start a new game: does the opening movie show the legal notice? Then '
+              'come back and tap Put the original OBB back.'),
           const SizedBox(height: 8),
           if (!_busy) ...[
             FilledButton(
@@ -128,7 +131,9 @@ class _FolderTestPageState extends State<FolderTestPage> {
           ],
           if (_obbResult != null) ...[
             Text('The tone went in for ${_obbResult!.musicFiles} music tracks'
-                '${_obbResult!.movie ? ', and the legal notice for the opening movie' : ''}.'),
+                '${_obbResult!.movie ? ', the legal notice for the opening movie' : ''}'
+                '${_obbResult!.logos.isNotEmpty ? ', and the legal notice for ${_obbResult!.logos.join(' and ')}' : ''}.'),
+            SelectableText('Music names: ${_obbResult!.musicNames.join(', ')}'),
             for (final n in _obbResult!.notes) Text(n),
           ],
           const SizedBox(height: 16),

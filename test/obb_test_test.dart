@@ -3,32 +3,38 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotor_mod_manager/src/mods/obb_test.dart';
-import 'package:kotor_mod_manager/src/mods/zip_append.dart';
+import 'package:kotor_mod_manager/src/mods/zip_rebuild.dart';
 
 void main() {
-  test('adds stored files to a zip and skips names it already holds', () async {
-    final dir = await Directory.systemTemp.createTemp('zipappend');
-    final f = File('${dir.path}/t.zip');
+  test('rebuilds a zip with files replaced and added', () async {
+    final dir = await Directory.systemTemp.createTemp('ziprebuild');
+    final empty = File('${dir.path}/empty.zip');
     // An empty zip is just its end record.
-    await f.writeAsBytes(Uint8List.fromList([0x50, 0x4b, 0x05, 0x06, ...List.filled(18, 0)]));
-    final zip = ZipAppender(f.path);
-    expect(await zip.add({'streammusic/04.wav': Uint8List.fromList([1, 2, 3])}), ['streammusic/04.wav']);
-    expect(await zip.add({'STREAMMUSIC/04.WAV': Uint8List(1), 'movies/01a.bik': Uint8List.fromList([9, 9])}),
-        ['movies/01a.bik']);
-    final entries = await zip.entries();
-    expect(entries.map((e) => e.name), ['streammusic/04.wav', 'movies/01a.bik']);
+    await empty.writeAsBytes(Uint8List.fromList([0x50, 0x4b, 0x05, 0x06, ...List.filled(18, 0)]));
+    final first = '${dir.path}/first.zip';
+    await ZipRebuilder.rebuild(empty.path, first, {
+      'movies/aspyr.bik': Uint8List.fromList([1, 2, 3]),
+      'override/x.2da': Uint8List.fromList([4, 5]),
+    });
+    final second = Platform.environment['ZIP_KEEP'] ?? '${dir.path}/second.zip';
+    final replaced = await ZipRebuilder.rebuild(first, second, {
+      'MOVIES/ASPYR.BIK': Uint8List.fromList([9, 9, 9, 9]),
+      'streammusic/04.wav': Uint8List.fromList([7]),
+    });
+    expect(replaced, ['movies/aspyr.bik']);
+    final entries = await ZipRebuilder.entries(second);
+    expect(entries.map((e) => e.name), ['override/x.2da', 'MOVIES/ASPYR.BIK', 'streammusic/04.wav']);
+    expect(entries.map((e) => e.size), [2, 4, 1]);
     expect(entries.every((e) => e.method == 0), isTrue);
-    expect(entries.map((e) => e.size), [3, 2]);
-    // Data sits right after each local header.
-    final bytes = await f.readAsBytes();
-    final nameLen = 'streammusic/04.wav'.length;
-    expect(bytes.sublist(30 + nameLen, 33 + nameLen), [1, 2, 3]);
-    if (Platform.environment['ZIP_KEEP'] != null) await f.copy(Platform.environment['ZIP_KEEP']!);
+    // The kept file's data moved to the front and still sits after its header.
+    final bytes = await File(second).readAsBytes();
+    expect(bytes.sublist(30 + 'override/x.2da'.length, 32 + 'override/x.2da'.length), [4, 5]);
+    expect(entries.first.localOffset, 0);
     await dir.delete(recursive: true);
   });
 
   test('crc32 matches the standard value', () {
-    expect(ZipAppender.crc32('123456789'.codeUnits), 0xCBF43926);
+    expect(ZipRebuilder.crc32('123456789'.codeUnits), 0xCBF43926);
   });
 
   test('test tone matches the game music format', () {

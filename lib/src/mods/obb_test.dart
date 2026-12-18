@@ -6,12 +6,18 @@ import 'dart:typed_data';
 import '../games.dart';
 import '../shizuku_bridge.dart';
 import 'mod_store.dart';
-import 'zip_append.dart';
+import 'zip_rebuild.dart';
 
 /// What [ObbTest.install] did.
 class ObbTestResult {
   int musicFiles = 0;
   bool movie = false;
+
+  /// Logo movies in the patch OBB swapped for the legal notice.
+  final logos = <String>[];
+
+  /// Every music name the tone went under.
+  final musicNames = <String>[];
   final notes = <String>[];
 }
 
@@ -19,9 +25,11 @@ class ObbTestResult {
 ///
 /// The original patch OBB is copied into the app first and kept there. A copy
 /// of it gets a steady tone under the name of every music track in the main
-/// OBB, and the legal notice under the name of the opening movie, which is
-/// only in the main OBB. The copy then replaces the patch OBB. [restore] puts
-/// the kept original back.
+/// OBB (longer for names that aren't plain track numbers, which may be the
+/// menu theme), and the legal notice in place of the Aspyr and BioWare logo
+/// movies, which are in the patch OBB, and under the name of the opening
+/// movie, which is only in the main OBB. The copy then replaces the patch OBB.
+/// [restore] puts the kept original back.
 ///
 /// The tone is generated here and the legal notice comes from the player's
 /// own OBB, so nothing from the game is shipped.
@@ -35,6 +43,9 @@ class ObbTest {
 
   /// The movie that plays when a new game starts, only in the main OBB.
   static const openingMovie = '01a.bik';
+
+  /// Logo movies at startup, in the patch OBB.
+  static const logoMovies = ['aspyr.bik', 'biologo.bik'];
 
   Directory get _dir => Directory('${store.root}/obb_test/${game.id}');
   File get _record => File('${_dir.path}/record.json');
@@ -92,40 +103,45 @@ class ObbTest {
 
     final work = File('${_dir.path}/work.obb');
     try {
-      progress('Making the test copy');
-      await backup.copy(work.path);
-      final zip = ZipAppender(work.path);
-      final existing = await zip.entries();
+      final existing = await ZipRebuilder.entries(backup.path);
       final compressed = existing.where((e) => e.method != 0).length;
       if (compressed > 0) {
         result.notes.add('$compressed of ${existing.length} files in the patch OBB are compressed; the test files are not.');
       }
 
       final add = <String, Uint8List>{};
-      final tone = toneWav8();
+      final shortTone = toneWav8(seconds: 30);
+      final longTone = toneWav8(seconds: 90);
       for (final t in tracks) {
-        add[t] = tone;
+        final base = t.split('/').last;
+        add[t] = RegExp(r'^[0-9]').hasMatch(base) ? shortTone : longTone;
+        result.musicNames.add(base);
       }
-      if (opening != null) {
-        String? legal;
+      String? legal;
+      for (final e in existing) {
+        if (e.name.toLowerCase() == 'movies/legal.bik') legal = e.name;
+      }
+      if (legal != null) {
+        progress('Copying the legal notice');
+        final f = File('${_dir.path}/legal.bik');
+        await bridge.zipExtract(patch, legal, f.path);
+        final notice = await f.readAsBytes();
+        await f.delete();
+        if (opening != null) add[opening] = notice;
         for (final e in existing) {
-          if (e.name.toLowerCase() == 'movies/legal.bik') legal = e.name;
+          final parts = e.name.split('/');
+          if (parts.length == 2 && parts[0].toLowerCase() == 'movies' && logoMovies.contains(parts[1].toLowerCase())) {
+            add[e.name] = notice;
+            result.logos.add(parts[1]);
+          }
         }
-        if (legal != null) {
-          progress('Copying the legal notice');
-          final f = File('${_dir.path}/legal.bik');
-          await bridge.zipExtract(patch, legal, f.path);
-          add[opening] = await f.readAsBytes();
-          await f.delete();
-        }
+      } else {
+        result.notes.add('The legal notice isn\'t in the patch OBB, so the movie test was skipped.');
       }
-      progress('Adding ${add.length} test files to the copy');
-      final added = await zip.add(add);
-      result.musicFiles = added.where((n) => n.toLowerCase().startsWith('streammusic/')).length;
-      result.movie = opening != null && added.contains(opening);
-      if (result.musicFiles < tracks.length) {
-        result.notes.add('${tracks.length - result.musicFiles} music names were already in the patch OBB and were left alone.');
-      }
+      progress('Writing the test copy with ${add.length} test files');
+      await ZipRebuilder.rebuild(backup.path, work.path, add);
+      result.musicFiles = tracks.length;
+      result.movie = opening != null && add.containsKey(opening);
       final testSize = await work.length();
 
       // The record goes first, so the restore button stays even if
