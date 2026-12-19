@@ -75,7 +75,14 @@ object ModArchive {
     private fun extract(file: File, outDir: File) {
         when (detect(file)) {
             Format.ZIP -> unzip(file, outDir)
-            Format.SEVEN_ZIP -> un7z(file, outDir)
+            Format.SEVEN_ZIP -> try {
+                un7z(file, outDir)
+            } catch (e: Exception) {
+                // commons-compress can't read some 7z coders (such as BCJ2,
+                // "multi input/output stream coders"); 7-Zip itself can.
+                outDir.listFiles()?.forEach { it.deleteRecursively() }
+                with7zip(file, outDir, ArchiveFormat.SEVEN_ZIP)
+            }
             Format.RAR4 -> try {
                 unrar(file, outDir)
             } catch (e: Exception) {
@@ -181,13 +188,13 @@ object ModArchive {
         }
     }
 
-    /** Opens RAR 5 (and RAR 4 that junrar can't read) with 7-Zip. */
+    /** Opens RAR 5, and RAR 4 or 7z that the other readers can't, with 7-Zip itself. */
     private fun with7zip(file: File, outDir: File, format: ArchiveFormat) {
         RandomAccessFile(file, "r").use { raf ->
             val archive = try {
                 SevenZip.openInArchive(format, RandomAccessFileInStream(raf))
             } catch (e: SevenZipException) {
-                throw IllegalArgumentException("This .rar file can't be opened (${e.message}). Repack it as .zip or .7z.")
+                throw IllegalArgumentException("This archive can't be opened (${e.message}). Repack it as .zip.")
             }
             try {
                 for (i in 0 until archive.numberOfItems) {
