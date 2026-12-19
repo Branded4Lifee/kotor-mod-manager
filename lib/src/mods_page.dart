@@ -83,7 +83,12 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refreshStatus();
+    if (state == AppLifecycleState.resumed) {
+      _refreshStatus();
+      _store?.reloadIfChanged().then((changed) {
+        if (changed) _replan();
+      });
+    }
   }
 
   Future<void> _load() async {
@@ -98,6 +103,9 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
       // Downloads that finished while the app was closed.
       final finished = await NexusDownloads.collectFinished(_bridge, store);
       if (finished.isNotEmpty) _snack('Downloaded while you were away: ${finished.join(', ')}');
+      // Mods an older build lost from the list come back, switched off.
+      final back = await store.recoverOrphans();
+      if (back.isNotEmpty) _snack('Back in your list (switched off): ${back.join(', ')}');
       await _replan();
       await _takeIncoming();
     } catch (e) {

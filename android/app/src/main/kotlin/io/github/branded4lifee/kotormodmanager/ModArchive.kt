@@ -35,6 +35,8 @@ object ModArchive {
                 ?: throw IllegalStateException("Can't open the file")
             input.use { i -> tmp.outputStream().use { i.copyTo(it, BUFFER) } }
             outDir.mkdirs()
+            // Marks the folder as still being filled, so the app never takes it for a lost mod.
+            val busy = File(modDir, ".importing").apply { writeText("") }
             extract(tmp, outDir)
             openInner(outDir)
             val files = mutableListOf<Map<String, Any>>()
@@ -49,6 +51,11 @@ object ModArchive {
             }
             if (files.isEmpty()) throw IllegalStateException("The archive is empty")
             files.sortBy { (it["path"] as String).lowercase() }
+            val name = displayName.substringBeforeLast('.').ifBlank { displayName }
+            File(modDir, "info.json").writeText(
+                org.json.JSONObject().put("name", name).put("source", displayName).toString()
+            )
+            busy.delete()
             return mapOf(
                 "id" to id,
                 "name" to displayName.substringBeforeLast('.').ifBlank { displayName },
