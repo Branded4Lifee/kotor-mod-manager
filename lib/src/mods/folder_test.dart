@@ -522,6 +522,24 @@ class FolderTest {
         out.writeln('  ${e.name}: couldn\'t read it ($err)');
       }
     }
+    // The buttons in every menu layout, to find the one the phone shows.
+    out.writeln('  Buttons in every patch OBB layout:');
+    for (final e in await bridge.zipList(patch)) {
+      if (!e.name.toLowerCase().endsWith('.gui')) continue;
+      try {
+        await bridge.zipExtract(patch, e.name, tmp.path);
+        final gui = Gff.read(await tmp.readAsBytes());
+        final ext = gui.root['EXTENT'] as GffStruct?;
+        final tags = [
+          for (final c in MenuNote.controls(gui.root))
+            if (((c['TAG'] as String?) ?? '').toUpperCase().startsWith('BTN')) c['TAG'] as String,
+        ];
+        out.writeln('    ${e.name.substring(e.name.lastIndexOf('/') + 1)} ${ext?['WIDTH']}x${ext?['HEIGHT']}: '
+            '${tags.isEmpty ? 'no buttons' : tags.join(' ')}');
+      } catch (err) {
+        out.writeln('    ${e.name}: couldn\'t read it ($err)');
+      }
+    }
     if (await tmp.exists()) await tmp.delete();
   }
 

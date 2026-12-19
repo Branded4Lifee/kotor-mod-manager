@@ -92,15 +92,20 @@ class MenuNote {
     list.removeWhere((c) => _tagOf(c) == tag);
 
     final all = controls(root).toList();
+    String fontOf(GffStruct c) => (((c['TEXT'] as GffStruct?)?['FONT'] as String?) ?? '').toLowerCase();
+    int heightOf(GffStruct c) => _int(c['EXTENT'] as GffStruct?, 'HEIGHT');
+    // A small text label is the best model; full-screen picture labels
+    // (fnt_console, the size of the whole menu) are not.
     GffStruct? template;
     for (final c in all) {
-      if (_int(c, 'CONTROLTYPE') == 4 && c['TEXT'] is GffStruct) {
+      if (_int(c, 'CONTROLTYPE') == 4 && c['TEXT'] is GffStruct && fontOf(c) != 'fnt_console' &&
+          heightOf(c) > 0 && heightOf(c) <= 64) {
         template = c;
         break;
       }
     }
-    template ??= all.where((c) => c['TEXT'] is GffStruct).firstOrNull;
-
+    template ??= all.where((c) => _int(c, 'CONTROLTYPE') == 6 && c['TEXT'] is GffStruct).firstOrNull;
+    template ??= all.where((c) => c['TEXT'] is GffStruct && heightOf(c) <= 64).firstOrNull;
     final label = template == null ? GffStruct() : _clone(template);
     label.fields.removeWhere(
         (f) => const {'CONTROLS', 'HILIGHT', 'SELECTED', 'MOVETO', 'BORDER', 'SCROLLBAR', 'PROTOITEM'}.contains(f.label));
@@ -116,7 +121,8 @@ class MenuNote {
     textStruct.set('TEXT', GffType.string, text);
     textStruct.set('STRREF', GffType.dword, 0xFFFFFFFF);
     textStruct.set('ALIGNMENT', GffType.dword, 17); // left, middle
-    if (textStruct['FONT'] == null) textStruct.set('FONT', GffType.resref, 'fnt_d16x16');
+    final font = ((textStruct['FONT'] as String?) ?? '').toLowerCase();
+    if (font.isEmpty || font == 'fnt_console') textStruct.set('FONT', GffType.resref, 'dialogfont16x16');
     if (textStruct['COLOR'] == null) textStruct.set('COLOR', GffType.vector, [1.0, 1.0, 1.0]);
     label.set('TEXT', GffType.struct, textStruct);
 
@@ -131,11 +137,11 @@ class MenuNote {
     }
     if (w <= 0) w = 800;
     if (h <= 0) h = 600;
-    final lineH = [_int(template?['EXTENT'] as GffStruct?, 'HEIGHT'), 20].reduce((a, b) => a > b ? a : b);
+    final lineH = _int(template?['EXTENT'] as GffStruct?, 'HEIGHT').clamp(20, 40);
     final boxH = lineH * 2;
     final box = GffStruct()
       ..set('LEFT', GffType.int32, (w * 0.02).round())
-      ..set('TOP', GffType.int32, h - boxH - (h * 0.02).round())
+      ..set('TOP', GffType.int32, (h - boxH - (h * 0.02).round()).clamp(0, h))
       ..set('WIDTH', GffType.int32, (w * 0.5).round())
       ..set('HEIGHT', GffType.int32, boxH);
     label.set('EXTENT', GffType.struct, box);
@@ -203,17 +209,12 @@ class MenuNote {
       // are checked first; the rest only if none of those is it.
       var known = ((r['menus'] as List?) ?? []).cast<String>();
       if (r['patchSize'] != entries.length || known.isEmpty) {
-        final named = guis.where((g) => g.toLowerCase().contains('main')).toList();
+        // Every layout with the main menu's buttons, and any named as the
+        // main menu: the phone may use a layout other than mainmenu.gui.
         known = [];
-        for (final g in named) {
+        for (final g in guis) {
           final gui = await load(g);
-          if (gui != null && (isMainMenu(gui) || isMainMenuName(g))) known.add(g);
-        }
-        if (known.isEmpty) {
-          for (final g in guis.where((g) => !named.contains(g))) {
-            final gui = await load(g);
-            if (gui != null && isMainMenu(gui)) known.add(g);
-          }
+          if (gui != null && (isMainMenu(gui) || (isMainMenuName(g) && g.toLowerCase().endsWith('.gui')))) known.add(g);
         }
         r['menus'] = known;
         r['patchSize'] = entries.length;

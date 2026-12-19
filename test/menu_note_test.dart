@@ -80,4 +80,26 @@ void main() {
     expect(MenuNote.isMainMenuName('override/mainmenu_bg.tga'), isTrue);
     expect(MenuNote.isMainMenuName('override/options.gui'), isFalse);
   });
+
+  test('the line stays on screen when a full-screen picture label comes first', () {
+    final bg = _control(4, 'LBL_3DVIEW', 1, text: '')
+      ..set('EXTENT', GffType.struct, _extent(0, 0, 1024, 768));
+    (bg['TEXT'] as GffStruct).set('FONT', GffType.resref, 'fnt_console');
+    final gui = Gff(
+        'GUI ',
+        GffStruct(0xFFFFFFFF)
+          ..set('EXTENT', GffType.struct, _extent(0, 0, 1024, 768))
+          ..set('CONTROLS', GffType.list, [
+            bg,
+            _control(6, 'BTN_LOADGAME', 2, text: 'Load'),
+            _control(6, 'BTN_NEWGAME', 3, text: 'New'),
+          ]));
+    MenuNote.addLabel(gui, 'line');
+    final label = MenuNote.controls(gui.root).firstWhere((c) => c['TAG'] == MenuNote.tag);
+    final e = label['EXTENT'] as GffStruct;
+    expect(e['TOP'] as int, greaterThanOrEqualTo(0));
+    expect((e['TOP'] as int) + (e['HEIGHT'] as int), lessThanOrEqualTo(768));
+    expect(e['HEIGHT'], 60);
+    expect((label['TEXT'] as GffStruct)['FONT'], 'fnt_galahad14');
+  });
 }
