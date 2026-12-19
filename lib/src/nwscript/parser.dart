@@ -5,6 +5,14 @@ const builtinTypes = {
   'void', 'int', 'float', 'string', 'object', 'vector', 'effect', 'event', 'location', 'talent', 'action',
 };
 
+/// The built-in type a word names, or null. The game's own nwscript.nss
+/// spells a few in capitals (`INT`), so all-capital names count too.
+String? builtinType(String word) {
+  if (builtinTypes.contains(word)) return word;
+  final lower = word.toLowerCase();
+  return word == word.toUpperCase() && builtinTypes.contains(lower) ? lower : null;
+}
+
 /// Turns tokens into top-level declarations.
 class Parser {
   Parser(this.tokens, this.file);
@@ -37,7 +45,7 @@ class Parser {
   }
 
   bool get _atType =>
-      (_t.kind == Tok.ident && builtinTypes.contains(_t.text)) ||
+      (_t.kind == Tok.ident && builtinType(_t.text) != null) ||
       (_t.isWord('struct') && tokens[_i + 1].kind == Tok.ident && tokens[_i + 2].kind == Tok.ident);
 
   TypeRef _type() {
@@ -46,8 +54,9 @@ class Parser {
       return TypeRef(_ident(), isStruct: true);
     }
     final name = _ident();
-    if (!builtinTypes.contains(name)) throw _err('Unknown type $name');
-    return TypeRef(name);
+    final type = builtinType(name);
+    if (type == null) throw _err('Unknown type $name');
+    return TypeRef(type);
   }
 
   List<TopLevel> parseFile() {

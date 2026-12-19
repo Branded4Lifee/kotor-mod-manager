@@ -466,3 +466,4 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 ### Installer fixes from Taris Rapid Transit and Recruit HK-47 (Dec 19)
 - `parseNumber`/`parseWhole` in patcher.dart: numbers with a comma decimal point (`6,12E-17`, from installers made on European-language PCs), spaces, and `5.0` for whole numbers.
 - `_modBytes`: when a file isn't at root/dataPath/name or root/name, look under the installer's parent folder, nearest first; an .ini from anywhere, another file only when the mod has exactly one of that name. A missing option .ini error now names where it looked and the mod's .ini files.
+- Script compile on the phone stopped at the game's nwscript.nss line 5145 "Unknown type INT" for every script. Parser `builtinType` now takes all-capital type names (INT, FLOAT...) as the built-in type. Compile errors now quote the line they stop at ("the line reads: ..."), so the next unknown construct in the game's nwscript.nss shows in the log.

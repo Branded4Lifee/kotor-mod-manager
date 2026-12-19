@@ -189,4 +189,9 @@ void main() {
     expect(text, contains('CONST 05 "a"'));
     expect(text, contains('ACTION 1 1'));
   });
+
+  test('types spelled in capitals, as in the game nwscript.nss', () {
+    final c = NwCompiler(nwscript: '${TestVm.testNwscript}\nINT GetCaps(INT n);\n', include: (_) => null);
+    expect(c.compile('void main() { int x = GetCaps(1); }', 't.nss'), isNotEmpty);
+  });
 }

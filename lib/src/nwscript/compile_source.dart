@@ -27,5 +27,18 @@ Future<Uint8List> compileWithIncludes(String text, String name, Future<String?> 
       queue.add(inc);
     }
   }
-  return NwCompiler(nwscript: nwscript, include: (n) => sources[n]).compile(text, name);
+  try {
+    return NwCompiler(nwscript: nwscript, include: (n) => sources[n]).compile(text, name);
+  } on CompileError catch (e) {
+    // Name the line itself, so a report shows what the compiler tripped on.
+    final src = e.file == 'nwscript.nss'
+        ? nwscript
+        : e.file.toLowerCase() == name.toLowerCase()
+            ? text
+            : sources[e.file.toLowerCase().replaceAll(RegExp(r'\.nss$'), '')];
+    final lines = src?.split('\n');
+    if (lines == null || e.line < 1 || e.line > lines.length) rethrow;
+    final shown = lines[e.line - 1].trim();
+    throw CompileError('${e.message} (the line reads: ${shown.length > 120 ? '${shown.substring(0, 120)}…' : shown})', e.file, e.line);
+  }
 }
