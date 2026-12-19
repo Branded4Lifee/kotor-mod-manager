@@ -10,6 +10,7 @@ import '../patcher/formats/gff.dart';
 import '../patcher/base_files.dart';
 import '../patcher/formats/key_bif.dart';
 import '../patcher/formats/res_type.dart';
+import '../patcher/formats/tlk.dart';
 import '../shizuku_bridge.dart';
 import 'audio_fix.dart';
 import 'menu_note.dart';
@@ -372,6 +373,7 @@ class FolderTest {
     await _areaCheck(out, progress, obbModules);
     await _modelCheck(out, progress, obbModels);
     await _menuCheck(out, progress);
+    await _shopCheck(out, progress, obbModules);
     out.writeln('\nGame files folder: ${(await bridge.list(_files)).map((e) => e.isDir ? '${e.name}/' : e.name).join(', ')}');
     for (final d in ['STREAMMUSIC', 'streammusic', 'modules', 'movies', 'MOVIES', game.modFolder, 'logs']) {
       try {
@@ -457,6 +459,84 @@ class FolderTest {
   /// Compares the game's working copy of each area (files/currentgame)
   /// with the copy in files/modules and the game's own copy in the OBB, to
   /// show which one the game loaded.
+  /// The shops in the game's Taris areas and the medpac's value, for
+  /// shop and price mods: which file each shop is in, and its rates.
+  Future<void> _shopCheck(StringBuffer out, void Function(String) progress, Map<String, List<String>> obbModules) async {
+    out.writeln('\nShop check (Taris):');
+    final base = BaseFiles(bridge, store.root, game, package);
+    Tlk? tlk;
+    try {
+      if (await base.tlkFile.exists()) tlk = Tlk.read(await base.tlkFile.readAsBytes());
+    } catch (_) {
+      tlk = null;
+    }
+    String text(Object? v) {
+      if (v is! LocString) return '';
+      final own = v.strings.values.where((s) => s.isNotEmpty).firstOrNull;
+      if (own != null) return own;
+      if (tlk != null && v.strRef >= 0 && v.strRef < tlk.entries.length) return tlk.entries[v.strRef].text;
+      return v.strRef >= 0 ? 'line ${v.strRef}' : '';
+    }
+
+    for (final name in ['g_i_medeqpmnt01.uti', 'g_i_medeqpmnt02.uti', 'g_i_medeqpmnt03.uti']) {
+      try {
+        final bytes = await base.resource(name);
+        if (bytes == null) {
+          out.writeln('  $name: not in the base files');
+          continue;
+        }
+        final g = Gff.read(bytes).root;
+        out.writeln('  $name "${text(g['LocalizedName'])}": BaseItem ${g['BaseItem']}, Cost ${g['Cost']}, AddCost ${g['AddCost']}, '
+            'Stack ${g['StackSize']}');
+      } catch (e) {
+        out.writeln('  $name: couldn\'t read it ($e)');
+      }
+    }
+
+    final tmp = File('${store.root}/folder_test/shop.tmp');
+    await tmp.parent.create(recursive: true);
+    // The game uses a .mod in files/modules over its own .rim files.
+    final names = <String>{
+      for (final k in obbModules.keys)
+        if (k.startsWith('modules/tar_') && k.endsWith('_s.rim')) k.substring(8, k.length - 6),
+    }.toList()
+      ..sort();
+    for (final area in names) {
+      Map<ResKey, Uint8List>? files;
+      var from = '';
+      try {
+        final mod = '$_files/modules/$area.mod';
+        if ((await bridge.stat(mod))['exists'] == true) {
+          await bridge.copyOut(mod, tmp.path);
+          files = readModuleArchive(await tmp.readAsBytes());
+          from = 'files/modules/$area.mod';
+        } else {
+          final spot = obbModules['modules/${area}_s.rim']!.first.split('|');
+          await bridge.zipExtract(spot[0], spot[1], tmp.path);
+          files = readModuleArchive(await tmp.readAsBytes());
+          from = 'OBB ${spot[1]}';
+        }
+      } catch (e) {
+        out.writeln('  $area: couldn\'t read it ($e)');
+        continue;
+      }
+      progress('Reading shops in $area');
+      for (final e in files.entries) {
+        if (ResType.extension(e.key.type) != 'utm') continue;
+        try {
+          final g = Gff.read(e.value).root;
+          final items = g['ItemList'];
+          out.writeln('  $area: ${e.key.fileName} "${text(g['LocName'])}" tag ${g['Tag']}, MarkUp ${g['MarkUp']}, '
+              'MarkDown ${g['MarkDown']}, BuySellFlag ${g['BuySellFlag']}, OnOpenStore ${g['OnOpenStore']}, '
+              '${items is List ? items.length : 0} items (from $from)');
+        } catch (err) {
+          out.writeln('  $area: ${e.key.fileName}: couldn\'t read it ($err)');
+        }
+      }
+    }
+    if (await tmp.exists()) await tmp.delete();
+  }
+
   /// One line for each control of a menu layout: tag, type, place and text.
   static List<String> describeGui(Gff gui) {
     int n(GffStruct? s, String l) => (s?[l] as num?)?.toInt() ?? 0;
