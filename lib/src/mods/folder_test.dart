@@ -499,17 +499,26 @@ class FolderTest {
     // The engine routine number of OpenStore, from the game's nwscript.nss,
     // to find the scripts that open a store.
     int? openStore;
+    var why = '';
     try {
       final f = File('${base.dir}/nss/nwscript.nss');
-      final src = await f.exists() ? await f.readAsString() : latin1.decode(await base.resource('nwscript.nss') ?? []);
-      var i = 0;
-      for (final top in parseScript(src, 'nwscript.nss')) {
-        if (top is! FuncDecl) continue;
-        if (top.name == 'OpenStore') openStore = i;
-        i++;
+      // The game's nwscript.nss isn't plain UTF-8 text.
+      final bytes = await f.exists() ? await f.readAsBytes() : await base.resource('nwscript.nss');
+      if (bytes == null) {
+        why = 'no nwscript.nss in the base files';
+      } else {
+        var i = 0;
+        for (final top in parseScript(latin1.decode(bytes), 'nwscript.nss')) {
+          if (top is! FuncDecl) continue;
+          if (top.name == 'OpenStore') openStore = i;
+          i++;
+        }
+        if (openStore == null) why = 'nwscript.nss has $i functions, none named OpenStore';
       }
-    } catch (_) {}
-    out.writeln('  OpenStore routine: ${openStore ?? 'not found'}');
+    } catch (e) {
+      why = 'couldn\'t read nwscript.nss ($e)';
+    }
+    out.writeln('  OpenStore routine: ${openStore ?? 'not found: $why'}');
 
     final tmp = File('${store.root}/folder_test/shop.tmp');
     await tmp.parent.create(recursive: true);
@@ -551,8 +560,8 @@ class FolderTest {
           out.writeln('  $area: ${e.key.fileName}: couldn\'t read it ($err)');
         }
       }
-      if (openStore != null && files.keys.any((k) => ResType.extension(k.type) == 'utm')) {
-        describeStoreScripts(files, openStore, out, area);
+      if (files.keys.any((k) => ResType.extension(k.type) == 'utm')) {
+        describeStoreScripts(files, openStore ?? -1, out, area);
       }
     }
     if (await tmp.exists()) await tmp.delete();
@@ -586,12 +595,17 @@ class FolderTest {
         ];
         out.writeln('  $area: script $name opens a store (${e.value.length} bytes, ${code.length} steps, '
             'text: ${texts.join(' ')}); ${calls.join('; ')}');
+        if (code.length <= 80) {
+          for (final c in code) {
+            out.writeln('      $c');
+          }
+        }
       } catch (err) {
         out.writeln('  $area: ${e.key.fileName}: couldn\'t read it ($err)');
       }
     }
     if (openers.isEmpty) {
-      out.writeln('  $area: no script here opens a store');
+      out.writeln(openStore < 0 ? '  $area: scripts not checked' : '  $area: no script here opens a store');
       // Show the scripts that the shopkeepers' dialogs run, by the store's name.
       final stems = [
         for (final k in files.keys)
@@ -615,6 +629,19 @@ class FolderTest {
             }
           }
           out.writeln('  $area: ${e.key.fileName} runs: ${scripts.join(', ')}');
+          for (final name in scripts) {
+            final ncs = files[ResKey(name, ResType.fromExtension('ncs')!)];
+            if (ncs == null) continue;
+            try {
+              final code = disassemble(ncs);
+              out.writeln('    $name.ncs, ${code.length} steps');
+              if (code.length <= 80) {
+                for (final c in code) {
+                  out.writeln('      $c');
+                }
+              }
+            } catch (_) {}
+          }
         } catch (_) {}
       }
       return;

@@ -104,5 +104,12 @@ void main() {
     expect(out.toString(), contains('script tar02_store opens a store'));
     expect(out.toString(), contains('"Larrim_Store"'));
     expect(out.toString(), contains('larrim.dlg ReplyList 0 Script = tar02_store'));
+
+    // Without nwscript.nss: the shopkeeper's dialog scripts, with their steps.
+    final out2 = StringBuffer();
+    FolderTest.describeStoreScripts(files, -1, out2, 'tar_m02aa');
+    expect(out2.toString(), contains('larrim.dlg runs: tar02_store'));
+    expect(out2.toString(), contains('tar02_store.ncs, '));
+    expect(out2.toString(), contains('ACTION'));
   });
 }
