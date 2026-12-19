@@ -515,4 +515,12 @@ File0=extra.uti
     final out = Erf.read(r.modules['newarea.mod']!);
     expect(out.entries.map((e) => e.key.fileName), unorderedEquals(['old.utc', 'extra.uti']));
   });
+
+  test('numbers written with a comma for the decimal point', () {
+    expect(parseNumber('6,12323426292584E-17'), closeTo(6.12323426292584E-17, 1e-30));
+    expect(parseNumber(' -1.5 '), -1.5);
+    expect(parseNumber('1,2,3'), isNull);
+    expect(parseWhole('5.0'), 5);
+    expect(parseWhole('5,5'), isNull);
+  });
 }

@@ -12,6 +12,26 @@ import 'formats/tlk.dart';
 import 'formats/twoda.dart';
 import 'ini.dart';
 
+/// Reads a number the way installers write them: `6.12E-17`, and also
+/// with a comma for the decimal point (`6,12E-17`), which installers made
+/// on a computer set to a European language write.
+double? parseNumber(String text) {
+  final t = text.trim();
+  final plain = double.tryParse(t);
+  if (plain != null) return plain;
+  if (t.contains(',') && !t.contains('.') && ','.allMatches(t).length == 1) return double.tryParse(t.replaceAll(',', '.'));
+  return null;
+}
+
+/// A whole number, also from `5.0` or ` 5 `.
+int? parseWhole(String text) {
+  final t = text.trim();
+  final n = int.tryParse(t);
+  if (n != null) return n;
+  final d = parseNumber(t);
+  return d != null && d == d.roundToDouble() && d.abs() < 1e15 ? d.round() : null;
+}
+
 /// What the patcher reads. File names are lower case.
 abstract class PatchIO {
   /// The current copy of a file in override: from an earlier mod in the
@@ -651,10 +671,10 @@ class Patcher {
   }
 
   Object _convert(GffType type, String v, String file, String label, {Object? current}) {
-    int whole() => int.tryParse(v) ?? (throw PatchError('$file: "$label" wants a whole number, got "$v"'));
-    double real() => double.tryParse(v) ?? (throw PatchError('$file: "$label" wants a number, got "$v"'));
+    int whole() => parseWhole(v) ?? (throw PatchError('$file: "$label" wants a whole number, got "$v"'));
+    double real() => parseNumber(v) ?? (throw PatchError('$file: "$label" wants a number, got "$v"'));
     List<double> nums(int n) {
-      final parts = v.split('|').map((p) => double.tryParse(p.trim())).toList();
+      final parts = v.split('|').map(parseNumber).toList();
       if (parts.length != n || parts.contains(null)) throw PatchError('$file: "$label" wants $n numbers split by |');
       return parts.cast<double>();
     }

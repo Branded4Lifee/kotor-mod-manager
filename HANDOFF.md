@@ -462,3 +462,7 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 - Fixes: launchMode singleTask (new links and files reach the running copy through onNewIntent). `ModStore.save` merges in mods another copy saved (list file stamp = size + mtime), never ones removed or replaced in this run, and only when their folder exists. `reloadIfChanged` runs when the app comes back to the front. `add` replaces an entry with the same id.
 - `ModStore.recoverOrphans` (on start, after finished downloads): mod folders with files but no list entry, untouched for 15 minutes and without `.importing`, come back switched off; name from `info.json` (written by ModArchive.kt from now on), else the single top folder, else "Recovered mod".
 - 7z with coders commons-compress can't read (BCJ2: "multi input/output stream coders not supported") falls back to 7-Zip (with7zip SEVEN_ZIP).
+
+### Installer fixes from Taris Rapid Transit and Recruit HK-47 (Dec 19)
+- `parseNumber`/`parseWhole` in patcher.dart: numbers with a comma decimal point (`6,12E-17`, from installers made on European-language PCs), spaces, and `5.0` for whole numbers.
+- `_modBytes`: when a file isn't at root/dataPath/name or root/name, look under the installer's parent folder, nearest first; an .ini from anywhere, another file only when the mod has exactly one of that name. A missing option .ini error now names where it looked and the mod's .ini files.

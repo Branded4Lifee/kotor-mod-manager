@@ -206,7 +206,12 @@ class PatchRunner {
       await Directory(dir).create(recursive: true);
       try {
         final iniBytes = await _modBytes(mod, option.iniName, dataPath: option.dataPath, root: option.root);
-        if (iniBytes == null) throw PatchError('${option.iniName} is missing from the mod');
+        if (iniBytes == null) {
+          final inis = [for (final f in mod.files) if (f.path.toLowerCase().endsWith('.ini')) f.path];
+          throw PatchError('${option.iniName} is missing from the mod (looked in '
+              '"${[option.root, option.dataPath].where((p) => p != null && p.isNotEmpty).join('/')}"). '
+              'Its .ini files: ${inis.isEmpty ? 'none' : inis.take(12).join(', ')}');
+        }
         final io = _RunIO(this, mod, option.dataPath, current, tlkPath, root: option.root);
         final result = await Patcher(IniFile.fromBytes(iniBytes), io).run();
         run.log.addAll(result.log);
@@ -274,6 +279,22 @@ class PatchRunner {
       for (final f in mod.files) {
         if (f.path.toLowerCase() == w) return File(store.filePath(mod, f)).readAsBytes();
       }
+    }
+    // Some installers keep an option's file somewhere else in their folder
+    // (or one level up). Look under the installer's parent folder, nearest
+    // first.
+    final base = name.toLowerCase().split(RegExp(r'[\\/]')).last;
+    final top = root.contains('/') ? root.substring(0, root.lastIndexOf('/')) : '';
+    final near = [
+      for (final f in mod.files)
+        if (f.path.toLowerCase().split('/').last == base &&
+            (top.isEmpty || f.path.toLowerCase().startsWith('${top.toLowerCase()}/')))
+          f,
+    ]..sort((a, b) => a.path.split('/').length.compareTo(b.path.split('/').length));
+    // An option's .ini can be taken from anywhere; another file only when
+    // the mod has just one of that name, so no other option's file is used.
+    if (near.isNotEmpty && (base.endsWith('.ini') || near.length == 1)) {
+      return File(store.filePath(mod, near.first)).readAsBytes();
     }
     return null;
   }
