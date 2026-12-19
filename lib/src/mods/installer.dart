@@ -131,6 +131,7 @@ class Installer {
         result.problems.add('${mod.name}: its files couldn\'t be converted (${e.message})');
       }
     }
+    await convert.saveLast(result.conversions);
     final plan = SyncPlan.build(store.mods, installed, patched: patched, dropped: dropped);
     // A bare name goes to override; `modules/x.mod`, `streammusic/y.wav`
     // and so on go to that folder under the game's files folder.

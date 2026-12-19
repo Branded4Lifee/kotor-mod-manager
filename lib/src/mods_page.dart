@@ -13,6 +13,7 @@ import 'conflicts_page.dart';
 import 'mods/game_tools.dart';
 import 'mods/installer.dart';
 import 'patcher/patch_runner.dart';
+import 'mods/android_convert.dart';
 import 'mods/layout.dart';
 import 'mods/mod.dart';
 import 'mods/mod_store.dart';
@@ -119,15 +120,32 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
     }
   }
 
+  /// In the game, waiting for Apply, or nothing to say.
+  ({String text, bool waiting})? _stateOf(Mod mod, SyncPlan? plan) {
+    if (plan == null) return null;
+    final inGame = _installed.values.any((f) => f.modId == mod.id);
+    final on = mod.enabled && mod.installable;
+    if (!on) return inGame ? (text: 'Switched off · still in the game until you Apply', waiting: true) : null;
+    final pending = plan.copies.any((w) => w.mod.id == mod.id);
+    if (mod.patcherDir != null && !inGame && !pending) return (text: 'Runs its installer on Apply', waiting: true);
+    if (pending) return (text: inGame ? 'In the game · changes wait for Apply' : 'Not in the game yet · Apply to install', waiting: true);
+    return inGame ? (text: 'In the game', waiting: false) : null;
+  }
+
   Future<void> _replan() async {
     final store = _store;
     if (store == null) return;
     final installed = await store.installed(_game.id);
     final patched = await PatchRunner(store, _game.id).lastOutputs(store.mods);
+    // Count the phone conversions the last Apply made, as Apply will.
+    final converted = await AndroidConvert(store, _game.id).loadLast();
+    for (final e in converted.files.entries) {
+      patched[e.key] = [...?patched[e.key], ...e.value];
+    }
     if (!mounted) return;
     setState(() {
       _installed = installed;
-      _plan = SyncPlan.build(store.mods, installed, patched: patched);
+      _plan = SyncPlan.build(store.mods, installed, patched: patched, dropped: converted.dropped);
     });
   }
 
@@ -610,6 +628,7 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
                 first: i == 0,
                 last: i == mods.length - 1,
                 lost: plan?.lostBy(mods[i]).length ?? 0,
+                state: _stateOf(mods[i], plan),
                 onToggle: (on) => _toggle(mods[i], on),
                 onOpen: () => _openDetails(mods[i]),
                 onUp: () => _move(mods[i], -1),
@@ -876,6 +895,7 @@ class _ModTile extends StatelessWidget {
     super.key,
     required this.index,
     required this.lost,
+    required this.state,
     required this.mod,
     required this.busy,
     required this.first,
@@ -888,6 +908,9 @@ class _ModTile extends StatelessWidget {
   });
 
   final int index;
+
+  /// Whether the mod is in the game, waiting for Apply, or neither.
+  final ({String text, bool waiting})? state;
 
   /// How many of this mod's files a later mod replaces.
   final int lost;
@@ -952,6 +975,10 @@ class _ModTile extends StatelessWidget {
                             )),
                     const SizedBox(height: 2),
                     Text(kind, style: Theme.of(context).textTheme.bodySmall),
+                    if (state != null)
+                      Text(state!.text,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: state!.waiting ? AppColors.warn : AppColors.good)),
                     if (mod.enabled && lost > 0)
                       Text('$lost files replaced by mods below',
                           style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.warn)),

@@ -50,6 +50,46 @@ class AndroidConvert {
   final String gameId;
 
   String get dir => '${store.root}/android/$gameId';
+
+  File get _last => File('$dir/last.json');
+
+  /// Keeps what the last Apply converted, so the mod list can count
+  /// changes the same way Apply does without converting again.
+  Future<void> saveLast(List<ModConversion> list) async {
+    await Directory(dir).create(recursive: true);
+    await _last.writeAsString(jsonEncode({
+      for (final c in list)
+        c.mod.id: {
+          'files': [
+            for (final f in c.files) {'name': f.name, 'path': f.path, 'size': f.size, 'sha1': f.sha1},
+          ],
+          'dropped': c.dropped.toList(),
+        },
+    }));
+  }
+
+  /// What the last Apply converted, by mod id. Files that are gone are left out.
+  Future<({Map<String, List<PatchedFile>> files, Map<String, Set<String>> dropped})> loadLast() async {
+    final files = <String, List<PatchedFile>>{};
+    final dropped = <String, Set<String>>{};
+    if (await _last.exists()) {
+      try {
+        final j = jsonDecode(await _last.readAsString()) as Map<String, dynamic>;
+        for (final e in j.entries) {
+          final m = e.value as Map<String, dynamic>;
+          files[e.key] = [
+            for (final f in (m['files'] as List).cast<Map<String, dynamic>>())
+              if (File(f['path'] as String).existsSync())
+                PatchedFile(f['name'] as String, f['path'] as String, (f['size'] as num).toInt(), f['sha1'] as String),
+          ];
+          dropped[e.key] = (m['dropped'] as List).cast<String>().toSet();
+        }
+      } on FormatException {
+        // An unreadable record only makes the counts less exact.
+      }
+    }
+    return (files: files, dropped: dropped);
+  }
   String get _baseNss => '${store.root}/base/$gameId/nss';
 
   /// [sources] are the mod's files by install key (its own loose files,

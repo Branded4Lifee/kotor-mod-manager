@@ -143,6 +143,13 @@ void main() {
       final plan = SyncPlan.build([m], const {}, patched: {'m1': c.files}, dropped: {'m1': c.dropped});
       expect(plan.wanted.keys.toSet(), {'blade.tga', 'blade.txi', 'k_hello.ncs', 'k_done.ncs'});
 
+      // The mod list counts with what the last Apply converted.
+      final conv = AndroidConvert(store, 'kotor1');
+      await conv.saveLast([c]);
+      final last = await conv.loadLast();
+      expect(last.dropped['m1'], {'blade.tpc'});
+      expect(last.files['m1']!.map((f) => f.name).toSet(), {'blade.tga', 'blade.txi', 'k_hello.ncs'});
+
       // Second run reuses the converted texture.
       final again = await AndroidConvert(store, 'kotor1').run(m, sources(m));
       expect(again.files.firstWhere((f) => f.name == 'blade.tga').sha1, c.files.firstWhere((f) => f.name == 'blade.tga').sha1);
