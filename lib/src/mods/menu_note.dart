@@ -53,12 +53,17 @@ class MenuNote {
 
   static String _tagOf(GffStruct c) => ((c['TAG'] as String?) ?? '').toUpperCase();
 
-  /// True for the main menu layout: it has the New Game and Load Game
-  /// buttons.
+  /// True for the main menu layout: it has New Game and Load Game buttons.
   static bool isMainMenu(Gff gui) {
-    final tags = controls(gui.root).map(_tagOf).toSet();
-    return tags.contains('BTN_NEWGAME') && tags.contains('BTN_LOADGAME');
+    final tags = controls(gui.root).map(_tagOf).toList();
+    return tags.any((t) => t.contains('NEWGAME') || t.contains('NEW_GAME')) &&
+        tags.any((t) => t.contains('LOADGAME') || t.contains('LOAD_GAME'));
   }
+
+  /// True for a layout file named as the main menu (mainmenu.gui,
+  /// mainmenu16x12.gui and so on), whatever its buttons are called.
+  static bool isMainMenuName(String entry) =>
+      entry.substring(entry.lastIndexOf('/') + 1).toLowerCase().startsWith('mainmenu');
 
   static GffStruct _clone(GffStruct s) => GffStruct(s.type, [
         for (final f in s.fields)
@@ -202,7 +207,7 @@ class MenuNote {
         known = [];
         for (final g in named) {
           final gui = await load(g);
-          if (gui != null && isMainMenu(gui)) known.add(g);
+          if (gui != null && (isMainMenu(gui) || isMainMenuName(g))) known.add(g);
         }
         if (known.isEmpty) {
           for (final g in guis.where((g) => !named.contains(g))) {

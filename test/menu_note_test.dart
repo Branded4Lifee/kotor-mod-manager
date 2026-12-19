@@ -73,4 +73,11 @@ void main() {
     expect((e['TOP'] as int) + (e['HEIGHT'] as int), lessThan(720));
     expect(MenuNote.isMainMenu(Gff('GUI ', GffStruct()..set('CONTROLS', GffType.list, <GffStruct>[]))), isFalse);
   });
+
+  test('a layout named mainmenu counts as the main menu', () {
+    expect(MenuNote.isMainMenuName('override/mainmenu.gui'), isTrue);
+    expect(MenuNote.isMainMenuName('override/MainMenu16x12.gui'), isTrue);
+    expect(MenuNote.isMainMenuName('override/mainmenu_bg.tga'), isTrue);
+    expect(MenuNote.isMainMenuName('override/options.gui'), isFalse);
+  });
 }
