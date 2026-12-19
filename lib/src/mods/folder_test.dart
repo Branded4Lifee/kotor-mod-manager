@@ -11,6 +11,9 @@ import '../patcher/base_files.dart';
 import '../patcher/formats/key_bif.dart';
 import '../patcher/formats/res_type.dart';
 import '../patcher/formats/tlk.dart';
+import '../nwscript/ast.dart';
+import '../nwscript/ncs.dart';
+import '../nwscript/parser.dart';
 import '../shizuku_bridge.dart';
 import 'audio_fix.dart';
 import 'menu_note.dart';
@@ -493,6 +496,21 @@ class FolderTest {
       }
     }
 
+    // The engine routine number of OpenStore, from the game's nwscript.nss,
+    // to find the scripts that open a store.
+    int? openStore;
+    try {
+      final f = File('${base.dir}/nss/nwscript.nss');
+      final src = await f.exists() ? await f.readAsString() : latin1.decode(await base.resource('nwscript.nss') ?? []);
+      var i = 0;
+      for (final top in parseScript(src, 'nwscript.nss')) {
+        if (top is! FuncDecl) continue;
+        if (top.name == 'OpenStore') openStore = i;
+        i++;
+      }
+    } catch (_) {}
+    out.writeln('  OpenStore routine: ${openStore ?? 'not found'}');
+
     final tmp = File('${store.root}/folder_test/shop.tmp');
     await tmp.parent.create(recursive: true);
     // The game uses a .mod in files/modules over its own .rim files.
@@ -533,8 +551,93 @@ class FolderTest {
           out.writeln('  $area: ${e.key.fileName}: couldn\'t read it ($err)');
         }
       }
+      if (openStore != null && files.keys.any((k) => ResType.extension(k.type) == 'utm')) {
+        describeStoreScripts(files, openStore, out, area);
+      }
     }
     if (await tmp.exists()) await tmp.delete();
+  }
+
+  /// Lists the scripts in one area that call OpenStore (with their text
+  /// constants and call arguments), and the dialog lines that run them.
+  static void describeStoreScripts(Map<ResKey, Uint8List> files, int openStore, StringBuffer out, String area) {
+    final openers = <String>{};
+    for (final e in files.entries) {
+      if (ResType.extension(e.key.type) != 'ncs') continue;
+      try {
+        final code = disassemble(e.value);
+        final calls = <String>[];
+        for (var i = 0; i < code.length; i++) {
+          final c = code[i];
+          if (c.op != Op.action || c.args[0] != openStore) continue;
+          // The pushes just before the call are its arguments, last first.
+          final before = [
+            for (var j = max(0, i - 6); j < i; j++)
+              if (code[j].op == Op.constant) code[j].args.first,
+          ];
+          calls.add('args ${c.args[1]}, constants before it: ${before.join(' ')}');
+        }
+        if (calls.isEmpty) continue;
+        final name = e.key.fileName.substring(0, e.key.fileName.length - 4).toLowerCase();
+        openers.add(name);
+        final texts = [
+          for (final c in code)
+            if (c.op == Op.constant && c.type == Ty.string_) c.args.first,
+        ];
+        out.writeln('  $area: script $name opens a store (${e.value.length} bytes, ${code.length} steps, '
+            'text: ${texts.join(' ')}); ${calls.join('; ')}');
+      } catch (err) {
+        out.writeln('  $area: ${e.key.fileName}: couldn\'t read it ($err)');
+      }
+    }
+    if (openers.isEmpty) {
+      out.writeln('  $area: no script here opens a store');
+      // Show the scripts that the shopkeepers' dialogs run, by the store's name.
+      final stems = [
+        for (final k in files.keys)
+          if (ResType.extension(k.type) == 'utm') k.resref.toLowerCase().replaceAll(RegExp(r'(store|shop)?\d*$'), ''),
+      ].where((s) => s.length >= 3).toSet();
+      for (final e in files.entries) {
+        if (ResType.extension(e.key.type) != 'dlg') continue;
+        final n = e.key.fileName.toLowerCase();
+        if (!stems.any(n.contains)) continue;
+        try {
+          final g = Gff.read(e.value).root;
+          final scripts = <String>{};
+          for (final list in ['EntryList', 'ReplyList']) {
+            final nodes = g[list];
+            if (nodes is! List) continue;
+            for (final node in nodes.cast<GffStruct>()) {
+              for (final field in ['Script', 'Active']) {
+                final v = node[field];
+                if (v is String && v.isNotEmpty) scripts.add(v.toLowerCase());
+              }
+            }
+          }
+          out.writeln('  $area: ${e.key.fileName} runs: ${scripts.join(', ')}');
+        } catch (_) {}
+      }
+      return;
+    }
+    for (final e in files.entries) {
+      if (ResType.extension(e.key.type) != 'dlg') continue;
+      try {
+        final g = Gff.read(e.value).root;
+        for (final list in ['EntryList', 'ReplyList']) {
+          final nodes = g[list];
+          if (nodes is! List) continue;
+          for (var i = 0; i < nodes.length; i++) {
+            final n = nodes[i] as GffStruct;
+            for (final field in ['Script', 'Script2', 'Active', 'Active2']) {
+              final v = n[field];
+              if (v is String && openers.contains(v.toLowerCase())) {
+                out.writeln('  $area: ${e.key.fileName} $list $i $field = $v');
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
   }
 
   /// One line for each control of a menu layout: tag, type, place and text.

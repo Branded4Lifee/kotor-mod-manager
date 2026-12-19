@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotor_mod_manager/src/mods/folder_test.dart';
+import 'package:kotor_mod_manager/src/nwscript/compiler.dart';
 import 'package:kotor_mod_manager/src/patcher/formats/erf.dart';
 import 'package:kotor_mod_manager/src/patcher/formats/gff.dart';
 import 'package:kotor_mod_manager/src/patcher/formats/res_type.dart';
@@ -82,5 +83,26 @@ void main() {
     expect(FolderTest.describeModel(bytes, mdxSize: 100), contains('name "c_rat"'));
     b.setUint32(12, 1, Endian.little);
     expect(FolderTest.describeModel(bytes), contains('NOT the PC KOTOR 1 layout'));
+  });
+
+  test('finds the scripts that open a store and the dialog lines that run them', () {
+    const nw = 'void PrintString(string s);\nobject GetObjectByTag(string sTag, int nNth=0);\n'
+        'object GetPCSpeaker();\nvoid OpenStore(object oStore, object oPC, int nBonusMarkUp=0, int nBonusMarkDown=0);\n';
+    final ncs = NwCompiler(nwscript: nw, include: (_) => null)
+        .compile('void main() { OpenStore(GetObjectByTag("Larrim_Store"), GetPCSpeaker()); }', 't.nss');
+    final dlg = Gff('DLG ', GffStruct(-1, [
+      GffField('EntryList', GffType.list, [line('larrim', 1)]),
+      GffField('ReplyList', GffType.list, [GffStruct(0, [GffField('Script', GffType.resref, 'tar02_store')])]),
+    ]));
+    final files = {
+      ResKey('tar02_store', ResType.fromExtension('ncs')!): ncs,
+      ResKey('larrim', ResType.fromExtension('dlg')!): dlg.write(),
+      ResKey('larrim', ResType.fromExtension('utm')!): Uint8List(0),
+    };
+    final out = StringBuffer();
+    FolderTest.describeStoreScripts(files, 3, out, 'tar_m02aa');
+    expect(out.toString(), contains('script tar02_store opens a store'));
+    expect(out.toString(), contains('"Larrim_Store"'));
+    expect(out.toString(), contains('larrim.dlg ReplyList 0 Script = tar02_store'));
   });
 }
