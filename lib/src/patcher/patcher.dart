@@ -822,12 +822,26 @@ class Patcher {
   /// files come from the mod first, then from the game's base copy.
   Future<Uint8List> compileScript(Uint8List source, String name) async {
     Future<String?> fetch(String file) async {
-      final bytes = await io.modFile(file) ?? await io.baseScript(file);
-      return bytes == null ? null : decodeText(bytes);
+      final mine = await io.modFile(file);
+      if (mine != null) return fillTokens(decodeText(mine));
+      final base = await io.baseScript(file);
+      return base == null ? null : decodeText(base);
     }
 
-    return compileWithIncludes(decodeText(source), name, fetch);
+    return compileWithIncludes(fillTokens(decodeText(source)), name, fetch);
   }
+
+  /// Puts the numbers this install stored into a script's source, as
+  /// TSLPatcher does before compiling: `#2DAMEMORY18#` and `#StrRef5#`.
+  /// A token that wasn't set stays, and the compiler names it.
+  String fillTokens(String text) => text.replaceAllMapped(
+        RegExp(r'#(2DAMEMORY|StrRef)(\d+)#', caseSensitive: false),
+        (m) {
+          final n = int.parse(m.group(2)!);
+          final v = m.group(1)!.toLowerCase() == 'strref' ? strRefs[n]?.toString() : memory[n];
+          return v ?? m.group(0)!;
+        },
+      );
 
   // ---- HACKList ----
 

@@ -276,6 +276,20 @@ Poisoned=7
     expect(r.log.map((l) => l.text).join('\n'), contains('Unknown function Nope'));
   });
 
+  test('scripts get the numbers the install stored, includes too', () async {
+    final io = MemIO()
+      ..scripts['nwscript.nss'] = encodeText('void PrintInteger(int n);\n')
+      ..mod['k_inc_constant.nss'] = encodeText('int FEAT_KILLER = #2DAMEMORY18#;\nint LINE = #StrRef5#;')
+      ..mod['fp_x.nss'] = encodeText('#include "k_inc_constant"\nvoid main() { PrintInteger(FEAT_KILLER + LINE + #2DAMEMORY18#); }');
+    final p = Patcher(IniFile.parse('[CompileList]\nFile0=fp_x.nss\n'), io)
+      ..memory[18] = '3022'
+      ..strRefs[5] = 42;
+    expect(p.fillTokens('x = #2damemory18#; y = #StrRef5#; z = #2DAMEMORY9#;'), 'x = 3022; y = 42; z = #2DAMEMORY9#;');
+    final r = await p.run();
+    expect(r.override.containsKey('fp_x.ncs'), isTrue);
+    expect(r.uncompiled, isEmpty);
+  });
+
   test('a GFF patch aimed at one of the game\'s own modules goes to override', () async {
     // A stand-in for Trask's conversation: 74 entries and 3 replies.
     GffStruct entry(int i) => GffStruct(i)..set('RepliesList', GffType.list, <GffStruct>[]);
