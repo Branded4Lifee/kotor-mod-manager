@@ -267,9 +267,14 @@ class Patcher {
         await _tlkFile(e.value, replace: k.startsWith('replacefile'));
         continue;
       }
+      // HoloPatcher also writes `Replace0=x.tlk` and `Append0=x.tlk`.
+      if (RegExp(r'^(replace|append)\d+$').hasMatch(k) && e.value.toLowerCase().trim().endsWith('.tlk')) {
+        await _tlkFile(e.value.trim(), replace: k.startsWith('replace'));
+        continue;
+      }
       final slot = _strRe.firstMatch(e.key);
       if (slot == null) {
-        warn('TLKList: "${e.key}" isn\'t supported and was skipped');
+        warn('TLKList: "${e.key}=${e.value}" isn\'t supported and was skipped');
         continue;
       }
       if (append == null) throw PatchError('append.tlk is missing');

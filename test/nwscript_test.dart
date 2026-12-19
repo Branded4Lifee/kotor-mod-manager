@@ -191,7 +191,7 @@ void main() {
   });
 
   test('types spelled in capitals, as in the game nwscript.nss', () {
-    final c = NwCompiler(nwscript: '${TestVm.testNwscript}\nINT GetCaps(INT n);\n', include: (_) => null);
+    final c = NwCompiler(nwscript: '${TestVm.testNwscript}\nINT GetCaps(INT n);\nvoid SetAvailableNPCId(INT nNPC, OBJECT_ID oidNPC);\n', include: (_) => null);
     expect(c.compile('void main() { int x = GetCaps(1); }', 't.nss'), isNotEmpty);
   });
 }

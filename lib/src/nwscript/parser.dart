@@ -10,8 +10,28 @@ const builtinTypes = {
 String? builtinType(String word) {
   if (builtinTypes.contains(word)) return word;
   final lower = word.toLowerCase();
-  return word == word.toUpperCase() && builtinTypes.contains(lower) ? lower : null;
+  if (word != word.toUpperCase()) return null;
+  if (builtinTypes.contains(lower)) return lower;
+  return internalTypes[lower];
 }
+
+/// BioWare's own names for types, as the game's nwscript.nss uses on a few
+/// lines (`void SetAvailableNPCId(INT nNPC, OBJECT_ID oidNPC);`).
+const internalTypes = {
+  'object_id': 'object',
+  'objectid': 'object',
+  'oid': 'object',
+  'integer': 'int',
+  'bool': 'int',
+  'boolean': 'int',
+  'dword': 'int',
+  'short': 'int',
+  'real': 'float',
+  'double': 'float',
+  'cexostring': 'string',
+  'exostring': 'string',
+  'resref': 'string',
+};
 
 /// Turns tokens into top-level declarations.
 class Parser {
