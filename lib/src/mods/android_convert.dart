@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 
@@ -144,13 +145,16 @@ class AndroidConvert {
       final j = jsonDecode(await info.readAsString()) as Map<String, dynamic>;
       return (tga: tgaFile.path, sha1: j['tga'] as String, txi: j['txi'] == null ? null : txiFile.path, txiSha1: j['txi'] as String?);
     }
-    final image = TpcImage.read(bytes);
-    final tga = image.toTga();
+    // Decoding is heavy, so it runs off the screen's thread.
+    final (tga, txiText) = await Isolate.run(() {
+      final image = TpcImage.read(bytes);
+      return (image.toTga(), image.txi);
+    });
     await tgaFile.parent.create(recursive: true);
     await tgaFile.writeAsBytes(tga, flush: true);
     String? txiSha;
-    if (image.txi.isNotEmpty) {
-      final txi = latin1.encode('${image.txi.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n')}\r\n');
+    if (txiText.isNotEmpty) {
+      final txi = latin1.encode('${txiText.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n')}\r\n');
       await txiFile.writeAsBytes(txi, flush: true);
       txiSha = sha1.convert(txi).toString();
     }

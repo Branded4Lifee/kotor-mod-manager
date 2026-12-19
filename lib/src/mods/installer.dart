@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:convert';
 import 'dart:io';
 
@@ -132,6 +133,15 @@ class Installer {
       }
     }
     await convert.saveLast(result.conversions);
+    // Files the patch OBB keeps in its own override folder (menu layouts,
+    // menu pictures) win over the game's override folder, so mod copies of
+    // those go into the patch OBB.
+    final obb = ObbMods(bridge, store, game, package);
+    try {
+      ObbMods.routeOverride(store, store.mods, patched, dropped, await obb.overrideNames());
+    } on Exception catch (e) {
+      result.problems.add('Couldn\'t read the patch OBB\'s file list: $e');
+    }
     final plan = SyncPlan.build(store.mods, installed, patched: patched, dropped: dropped);
     // A bare name goes to override; `modules/x.mod`, `streammusic/y.wav`
     // and so on go to that folder under the game's files folder.
@@ -141,10 +151,20 @@ class Installer {
     final fileCopies = [for (final w in plan.copies) if (!isObbKey(w.name)) w];
     final fileDeletes = [for (final n in plan.deletes) if (!isObbKey(n)) n];
     final obbWanted = {for (final w in plan.wanted.values) if (isObbKey(w.name)) w.name: w};
-    final obb = ObbMods(bridge, store, game, package);
+    // The mod line on the main menu goes into the patch OBB with the rest.
+    var menuFiles = <String, ObbFile>{};
+    try {
+      final menu = await MenuNote(bridge, store, game, package).prepare(store.mods, plan.wanted.keys.toSet(), folder);
+      menuFiles = menu.files;
+      result.menuNote = menu.note;
+      if (menu.note.startsWith('Couldn')) result.problems.add(menu.note);
+    } on Exception catch (e) {
+      result.menuNote = 'Couldn\'t make the menu line: $e';
+      result.problems.add(result.menuNote!);
+    }
     final obbRecord = await obb.record();
-    final obbStep = obbWanted.isNotEmpty || obbRecord != null || installed.keys.any(isObbKey);
-    final total = fileDeletes.length + fileCopies.length + (obbStep ? 1 : 0) + 1;
+    final obbStep = obbWanted.isNotEmpty || menuFiles.isNotEmpty || obbRecord != null || installed.keys.any(isObbKey);
+    final total = max(1, fileDeletes.length + fileCopies.length + (obbStep ? 1 : 0));
     var done = 0;
 
     Future<void> step(String message, Future<void> Function() action) async {
@@ -279,7 +299,7 @@ class Installer {
     if (obbStep) {
       await step('Updating the game\'s patch OBB', () async {
         ObbFile file(WantedFile w) => (source: w.source ?? store.filePath(w.mod, w.file), tag: '${w.mod.id}:${w.file.sha1}');
-        await obb.sync({for (final w in obbWanted.values) w.name: file(w)}, (m) => onProgress(done, total, m));
+        await obb.sync({for (final w in obbWanted.values) w.name: file(w), ...menuFiles}, (m) => onProgress(done, total, m));
         installed.removeWhere((name, _) => isObbKey(name));
         for (final w in obbWanted.values) {
           installed[w.name] = InstalledFile(modId: w.mod.id, sha1: w.file.sha1, size: w.file.size);
@@ -288,13 +308,6 @@ class Installer {
         result.removed += plan.deletes.where(isObbKey).length;
       });
     }
-
-    await step('Updating the mod line on the main menu', () async {
-      final note = await MenuNote(bridge, store, game, package)
-          .sync(store.mods, {for (final k in plan.wanted.keys) if (!k.contains('/')) k}, folder);
-      result.menuNote = note;
-      if (note.startsWith('Couldn')) result.problems.add(note);
-    });
 
     onProgress(total, total, 'Done');
     return result;

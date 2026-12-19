@@ -4,6 +4,8 @@ import 'dart:io';
 import '../games.dart';
 import '../shizuku_bridge.dart';
 import 'audio_fix.dart';
+import '../patcher/patch_runner.dart';
+import 'mod.dart';
 import 'mod_store.dart';
 import 'module_convert.dart';
 import 'zip_rebuild.dart';
@@ -141,6 +143,67 @@ class ObbMods {
       }
     }
     return name;
+  }
+
+  File get _namesFile => File('${_dir.path}/override_names.json');
+
+  /// Lower-case names of the files in the patch OBB's own override folder
+  /// (menu layouts, menu pictures, a few dialogs), from the original patch
+  /// OBB. The game uses those over a file of the same name in its override
+  /// folder, so a mod's copy has to go into the patch OBB. Saved for
+  /// [savedOverrideNames].
+  Future<Set<String>> overrideNames() async {
+    // The app only ever replaces these files, never adds new names under
+    // override/, so the patch OBB in place has the same names as the original.
+    final dir = obbDir(storageRoots.first, package);
+    final name = await _patchName();
+    if (name == null) return {};
+    final entries = await bridge.zipList('$dir/$name');
+    final out = {
+      for (final e in entries)
+        if (e.name.toLowerCase().startsWith('override/') && !e.name.endsWith('/'))
+          e.name.substring(9).toLowerCase(),
+    };
+    await _dir.create(recursive: true);
+    await _namesFile.writeAsString(jsonEncode(out.toList()));
+    return out;
+  }
+
+  /// What [overrideNames] found last time, for the mod list.
+  static Future<Set<String>> savedOverrideNames(ModStore store, String gameId) async {
+    final f = File('${store.root}/obb_mods/$gameId/override_names.json');
+    if (!await f.exists()) return {};
+    try {
+      return (jsonDecode(await f.readAsString()) as List).cast<String>().toSet();
+    } on FormatException {
+      return {};
+    }
+  }
+
+  /// Sends each enabled mod's override file whose name is in [names] to the
+  /// patch OBB's override folder (install key `override/<name>`) in place
+  /// of the game's override folder.
+  static void routeOverride(ModStore store, List<Mod> mods, Map<String, List<PatchedFile>> patched,
+      Map<String, Set<String>> dropped, Set<String> names) {
+    if (names.isEmpty) return;
+    for (final mod in mods) {
+      if (!mod.enabled || !mod.installable) continue;
+      final skip = dropped[mod.id] ?? <String>{};
+      final have = <String, PatchedFile>{
+        for (final e in mod.installFiles.entries)
+          if (!e.key.contains('/') && !skip.contains(e.key))
+            e.key: PatchedFile(e.key, store.filePath(mod, e.value), e.value.size, e.value.sha1),
+        for (final p in patched[mod.id] ?? const <PatchedFile>[])
+          if (!p.name.contains('/') && !skip.contains(p.name)) p.name: p,
+      };
+      final moved = [for (final e in have.entries) if (names.contains(e.key)) e.value];
+      if (moved.isEmpty) continue;
+      dropped[mod.id] = {...skip, for (final p in moved) p.name};
+      patched[mod.id] = [
+        ...?patched[mod.id],
+        for (final p in moved) PatchedFile('override/${p.name}', p.path, p.size, p.sha1),
+      ];
+    }
   }
 
   /// True when the patch OBB is still the one the app wrote, holding

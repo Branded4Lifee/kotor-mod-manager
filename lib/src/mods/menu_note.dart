@@ -2,20 +2,24 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 import '../games.dart';
 import '../patcher/formats/gff.dart';
 import '../shizuku_bridge.dart';
 import 'mod.dart';
 import 'mod_store.dart';
+import 'obb_mods.dart';
 
 /// Writes a short line on the game's main menu saying how many mods are on
 /// and which were added last. The full list stays in the app, since people
 /// can run thousands of mods.
 ///
 /// The Android game keeps its menu layouts (.gui files) in the patch OBB's
-/// override folder. The app copies the main menu layout, adds one text
-/// label to it, and puts it in the game's override folder, which the game
-/// reads before the OBB. The copy comes out again when no mod is on.
+/// override folder, and uses those over copies in its own override folder.
+/// The app copies the main menu layout, adds one text label to it, and puts
+/// it back into the patch OBB (see ObbMods). The OBB goes back to the
+/// original layout when no mod is on.
 class MenuNote {
   MenuNote(this.bridge, this.store, this.game, this.package);
 
@@ -142,28 +146,27 @@ class MenuNote {
     await _recordFile.writeAsString(jsonEncode(r));
   }
 
-  /// Makes the menu line match [mods]. [modNames] are the lower-case
-  /// override names the enabled mods install; a menu layout a mod ships is
-  /// left to that mod. Returns what happened, for the apply log.
-  Future<String> sync(List<Mod> mods, Set<String> modNames, String overrideDir) async {
+  /// Makes the menu layouts with the mod line for [mods]. The game uses the
+  /// layouts in its patch OBB over copies in its override folder, so they go
+  /// into the patch OBB: the result is the files to add there (by name in
+  /// the OBB) and a line for the apply log. Copies earlier builds put in
+  /// [overrideDir] are removed. [modNames] are the install keys the enabled
+  /// mods use; a menu layout a mod ships is left to that mod.
+  Future<({Map<String, ObbFile> files, String note})> prepare(
+      List<Mod> mods, Set<String> modNames, String overrideDir) async {
     final r = await _record();
     final written = ((r['written'] as Map?) ?? {}).cast<String, dynamic>();
-    final on = mods.any((m) => m.enabled);
-
-    Future<void> removeOurs(String name) async {
+    for (final name in written.keys.toList()) {
       final path = '$overrideDir/$name';
       final st = await bridge.stat(path);
       if (st['exists'] == true && st['size'] == written[name]) await bridge.delete(path);
       written.remove(name);
     }
+    r['written'] = written;
 
-    if (!on) {
-      for (final n in written.keys.toList()) {
-        await removeOurs(n);
-      }
-      r['written'] = written;
+    if (!mods.any((m) => m.enabled)) {
       await _save(r);
-      return 'Menu line removed';
+      return (files: <String, ObbFile>{}, note: 'Menu line removed');
     }
 
     final dir = obbDir(storageRoots.first, package);
@@ -174,7 +177,10 @@ class MenuNote {
     if (patch == null) throw const FileSystemException('Couldn\'t find the game\'s patch OBB for the menu layout');
 
     final tmp = Directory('${store.root}/menu_note/tmp');
+    final outDir = Directory('${store.root}/menu_note/out');
     await tmp.create(recursive: true);
+    if (await outDir.exists()) await outDir.delete(recursive: true);
+    await outDir.create(recursive: true);
     try {
       final entries = await bridge.zipList(patch);
       final guis = [for (final e in entries) if (e.name.toLowerCase().endsWith('.gui')) e.name];
@@ -207,36 +213,32 @@ class MenuNote {
         r['menus'] = known;
         r['patchSize'] = entries.length;
       }
+      await _save(r);
       if (known.isEmpty) {
-        await _save(r);
-        return 'Couldn\'t find the main menu layout among ${guis.length} menu files, so no menu line was added';
+        return (
+          files: <String, ObbFile>{},
+          note: 'Couldn\'t find the main menu layout among ${guis.length} menu files, so no menu line was added',
+        );
       }
 
       final line = text(mods);
-      await bridge.mkdirs(overrideDir);
-      final done = <String>[];
+      final files = <String, ObbFile>{};
       for (final entry in known) {
         final name = entry.substring(entry.lastIndexOf('/') + 1).toLowerCase();
-        if (modNames.contains(name)) {
-          if (written.containsKey(name)) written.remove(name);
-          continue;
-        }
-        final path = '$overrideDir/$name';
-        final st = await bridge.stat(path);
-        if (st['exists'] == true && st['size'] != written[name]) continue; // someone else's file
+        if (modNames.contains(name) || modNames.contains('override/$name')) continue;
         final gui = await load(entry);
         if (gui == null) continue;
-        final out = File('${tmp.path}/$name')..writeAsBytesSync(addLabel(gui, line).write());
-        await bridge.copyIn(path, out.path);
-        written[name] = await out.length();
-        done.add(name);
+        final bytes = addLabel(gui, line).write();
+        final out = File('${outDir.path}/$name');
+        await out.writeAsBytes(bytes, flush: true);
+        files[entry] = (source: out.path, tag: 'menu:${sha1.convert(bytes)}');
       }
-      for (final n in written.keys.where((n) => !known.any((k) => k.toLowerCase().endsWith('/$n'))).toList()) {
-        await removeOurs(n);
-      }
-      r['written'] = written;
-      await _save(r);
-      return done.isEmpty ? 'Menu line left out: a mod or your own file has the menu layout' : 'Menu line added to ${done.join(', ')}';
+      return (
+        files: files,
+        note: files.isEmpty
+            ? 'Menu line left out: a mod has the menu layout'
+            : 'Menu line added to ${files.keys.map((k) => k.substring(k.lastIndexOf('/') + 1)).join(', ')} in the patch OBB',
+      );
     } finally {
       if (await tmp.exists()) await tmp.delete(recursive: true);
     }

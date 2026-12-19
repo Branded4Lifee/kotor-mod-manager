@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -47,6 +48,10 @@ class ModPatchRun {
         'option': option.toJson(),
         'failed': failed,
         'files': [for (final f in files) f.name],
+        // Size and hash, so the mod list can plan without reading every file.
+        'fileInfo': [
+          for (final f in files) {'name': f.name, 'size': f.size, 'sha1': f.sha1},
+        ],
         'modules': modules,
         'uncompiled': uncompiled,
         'log': [
@@ -127,11 +132,21 @@ class PatchRunner {
       final log = await savedLog(mod);
       if (log == null || log.failed) continue;
       final dir = modOutDir(mod.id);
-      out[mod.id] = [
-        for (final name in log.files)
-          if (File('$dir/$name') case final f when f.existsSync())
-            PatchedFile(name, f.path, f.lengthSync(), sha1.convert(f.readAsBytesSync()).toString()),
-      ];
+      final info = log.json['fileInfo'];
+      if (info is List) {
+        out[mod.id] = [
+          for (final f in info.cast<Map<String, dynamic>>())
+            PatchedFile(f['name'] as String, '$dir/${f['name']}', (f['size'] as num).toInt(), f['sha1'] as String),
+        ];
+        continue;
+      }
+      // Logs from older builds have no hashes: work them out off the screen's thread.
+      final names = log.files;
+      out[mod.id] = await Isolate.run(() => [
+            for (final name in names)
+              if (File('$dir/$name') case final f when f.existsSync())
+                PatchedFile(name, f.path, f.lengthSync(), sha1.convert(f.readAsBytesSync()).toString()),
+          ]);
     }
     return out;
   }

@@ -446,3 +446,9 @@ If the menu then plays that track, our generated WAV was the problem. If the men
 ### Honest "to copy / to remove" counts and per-mod state (Dec 19)
 - Apply saves what it converted to `<app files>/android/<game>/last.json` (`AndroidConvert.saveLast`); the mods page plan adds it (`loadLast`) the way Apply does. Before this, a mod with .tpc textures showed copies and removals that Apply then found nothing to do for.
 - Each mod tile says "In the game", "In the game · changes wait for Apply", "Not in the game yet · Apply to install", "Runs its installer on Apply" or "Switched off · still in the game until you Apply".
+
+### Menu line and patch OBB override files; less stutter (Dec 19)
+- The user said the menu line doesn't show. Theory (not proven): the game uses the patch OBB's own `override/` files (71 .gui, 427 .tga, 6 .dlg) over a same-named file in files/override. The magenta clothes test passed because those textures aren't in the patch OBB.
+- So `ObbMods.routeOverride` sends any enabled mod's override file whose name is in the patch OBB's override folder to the patch OBB (key `override/<name>`, `isObbKey` true). Names come from `ObbMods.overrideNames` (saved to obb_mods/<game>/override_names.json for the mod list).
+- `MenuNote.prepare` builds the menu layouts with the line into `menu_note/out/` and the installer adds them to the patch OBB sync. Old files/override copies are removed. The menu picture mod (and_main_bg.tga) now goes the same way.
+- Stutter: `lastOutputs` hashed every installer output (256 MB with the Community Patch) on the screen's thread on each refresh. Logs now keep size and sha1 (`fileInfo`); older logs are hashed in an isolate. TPC decoding runs in an isolate.

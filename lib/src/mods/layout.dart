@@ -84,8 +84,10 @@ const skippedReasons = <String, String>{
 /// the files folder and override (see module_convert.dart).
 const obbFolders = {'streammusic', 'streamsounds', 'streamwaves', 'streamvoice', 'movies', 'lips'};
 
-/// True for an install key that goes into the patch OBB.
-bool isObbKey(String key) => obbFolders.contains(folderOfKey(key));
+/// True for an install key that goes into the patch OBB. `override/<name>`
+/// is a file the patch OBB keeps in its own override folder, which the game
+/// uses over its override folder (see ObbMods.routeOverride).
+bool isObbKey(String key) => obbFolders.contains(folderOfKey(key)) || key.startsWith('override/');
 
 /// The main OBB isn't changed any more: the game downloads a fresh copy
 /// when it changes (Dec 18). Kept so a main OBB changed by an older build

@@ -17,6 +17,7 @@ import 'mods/android_convert.dart';
 import 'mods/layout.dart';
 import 'mods/mod.dart';
 import 'mods/mod_store.dart';
+import 'mods/obb_mods.dart';
 import 'mods/sync_plan.dart';
 import 'profiles_page.dart';
 import 'save_backups_page.dart';
@@ -142,10 +143,12 @@ class _ModsPageState extends State<ModsPage> with WidgetsBindingObserver {
     for (final e in converted.files.entries) {
       patched[e.key] = [...?patched[e.key], ...e.value];
     }
+    final dropped = {for (final e in converted.dropped.entries) e.key: {...e.value}};
+    ObbMods.routeOverride(store, store.mods, patched, dropped, await ObbMods.savedOverrideNames(store, _game.id));
     if (!mounted) return;
     setState(() {
       _installed = installed;
-      _plan = SyncPlan.build(store.mods, installed, patched: patched, dropped: converted.dropped);
+      _plan = SyncPlan.build(store.mods, installed, patched: patched, dropped: dropped);
     });
   }
 
