@@ -83,6 +83,14 @@ class Mod {
       if (base == 'changes.ini' || base == 'namespaces.ini') dirs.add(dirOf(f.path));
       if (base == 'namespaces.ini') withOptions.add(dirOf(f.path));
     }
+    // TSLPatcher reads only tslpatchdata/namespaces.ini. Some mods also keep
+    // an older copy next to the installer, one folder up: that copy points
+    // at option files that aren't there, so it doesn't count.
+    bool hasTslpatchdata(String d) =>
+        dirs.any((x) => x.toLowerCase() == (d.isEmpty ? 'tslpatchdata' : '${d.toLowerCase()}/tslpatchdata'));
+    final stale = {for (final d in withOptions) if (!d.toLowerCase().endsWith('tslpatchdata') && hasTslpatchdata(d)) d};
+    dirs.removeAll(stale);
+    withOptions.removeAll(stale);
     dirs.removeWhere((d) => withOptions.any((o) => o != d && (o.isEmpty || d.startsWith('$o/'))));
     dirs.removeWhere((d) => d.toLowerCase().split('/').any((s) => s == '__macosx'));
     int rank(String d) => d.toLowerCase().endsWith('tslpatchdata') ? 0 : 1;

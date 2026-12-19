@@ -171,4 +171,16 @@ void main() {
     final plan = SyncPlan.build([a], {});
     expect(plan.copies.map((w) => w.name), ['a.tga', 'modules/x.mod']);
   });
+
+  test('an old namespaces.ini next to tslpatchdata is ignored', () {
+    const top = 'RecruitHK47onTaris v2.0';
+    final m = mod('hk', [
+      f('$top/namespaces.ini'),
+      f('$top/TSLPatcher.exe'),
+      f('$top/tslpatchdata/namespaces.ini'),
+      f('$top/tslpatchdata/Vanilla Kebla or K1R only/VanillaK1RonlyKebla.ini'),
+      f('$top/tslpatchdata/K1RCP Kebla/K1RCPKebla.ini'),
+    ]);
+    expect(m.installerDirs, ['$top/tslpatchdata']);
+  });
 }
