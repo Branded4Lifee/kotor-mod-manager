@@ -12,6 +12,7 @@ import '../patcher/formats/key_bif.dart';
 import '../patcher/formats/res_type.dart';
 import '../shizuku_bridge.dart';
 import 'audio_fix.dart';
+import 'menu_note.dart';
 import 'mod_store.dart';
 
 /// Reads a big code file on another thread so the screen stays smooth.
@@ -370,6 +371,7 @@ class FolderTest {
     await _tree(_files.substring(0, _files.lastIndexOf('/')), out, progress, 0);
     await _areaCheck(out, progress, obbModules);
     await _modelCheck(out, progress, obbModels);
+    await _menuCheck(out, progress);
     out.writeln('\nGame files folder: ${(await bridge.list(_files)).map((e) => e.isDir ? '${e.name}/' : e.name).join(', ')}');
     for (final d in ['STREAMMUSIC', 'streammusic', 'modules', 'movies', 'MOVIES', game.modFolder, 'logs']) {
       try {
@@ -455,6 +457,74 @@ class FolderTest {
   /// Compares the game's working copy of each area (files/currentgame)
   /// with the copy in files/modules and the game's own copy in the OBB, to
   /// show which one the game loaded.
+  /// One line for each control of a menu layout: tag, type, place and text.
+  static List<String> describeGui(Gff gui) {
+    int n(GffStruct? s, String l) => (s?[l] as num?)?.toInt() ?? 0;
+    String ext(GffStruct c) {
+      final e = c['EXTENT'] as GffStruct?;
+      return '${n(e, 'LEFT')},${n(e, 'TOP')} ${n(e, 'WIDTH')}x${n(e, 'HEIGHT')}';
+    }
+
+    final root = gui.root;
+    final out = ['layout ${(root['TAG'] as String?) ?? ''} ${ext(root)}'];
+    for (final c in MenuNote.controls(root)) {
+      final t = c['TEXT'] as GffStruct?;
+      final text = (t?['TEXT'] as String?) ?? '';
+      out.add('  ${(c['TAG'] as String?) ?? '?'} type ${n(c, 'CONTROLTYPE')} at ${ext(c)}'
+          '${t == null ? '' : ', font ${t['FONT']}, strref ${t['STRREF']}${text.isEmpty ? '' : ', text "${text.length > 40 ? '${text.substring(0, 40)}…' : text}"'}'}'
+          '${c['BORDER'] is GffStruct ? ', border ${(c['BORDER'] as GffStruct)['FILL'] ?? ''}' : ''}');
+    }
+    return out;
+  }
+
+  /// What the app did for the mod line on the main menu, and what the
+  /// patch OBB holds now.
+  Future<void> _menuCheck(StringBuffer out, void Function(String) progress) async {
+    out.writeln('\nMenu line check:');
+    final rec = File('${store.root}/menu_note/${game.id}.json');
+    final r = await rec.exists() ? jsonDecode(await rec.readAsString()) as Map<String, dynamic> : <String, dynamic>{};
+    final menus = ((r['menus'] as List?) ?? []).cast<String>();
+    out.writeln('  Main menu layouts found: ${menus.isEmpty ? 'none' : menus.join(', ')}');
+    final obbRec = File('${store.root}/obb_mods/${game.id}/record.json');
+    if (await obbRec.exists()) {
+      final o = jsonDecode(await obbRec.readAsString()) as Map<String, dynamic>;
+      final entries = (o['entries'] as Map).cast<String, String>();
+      final menuEntries = entries.entries.where((e) => e.value.startsWith('menu:')).map((e) => e.key).toList();
+      out.writeln('  Patch OBB as the app wrote it: ${entries.length} mod files, menu layouts: '
+          '${menuEntries.isEmpty ? 'none' : menuEntries.join(', ')}');
+    } else {
+      out.writeln('  The app hasn\'t changed the patch OBB.');
+    }
+    final dir = obbDir(storageRoots.first, package);
+    String? patch;
+    for (final f in await bridge.list(dir)) {
+      if (!f.isDir && f.name.startsWith('patch.') && f.name.endsWith('.obb')) patch = '$dir/${f.name}';
+    }
+    if (patch == null) return;
+    final guis = [
+      for (final e in await bridge.zipList(patch))
+        if (e.name.toLowerCase().endsWith('.gui') && e.name.toLowerCase().contains('main')) e,
+    ];
+    out.writeln('  Patch OBB layouts named like a main menu: ${guis.map((e) => '${e.name} ${e.size}').join(', ')}');
+    final tmp = File('${store.root}/folder_test/menu.tmp');
+    await tmp.parent.create(recursive: true);
+    for (final e in guis.take(6)) {
+      try {
+        progress('Reading ${e.name}');
+        await bridge.zipExtract(patch, e.name, tmp.path);
+        final gui = Gff.read(await tmp.readAsBytes());
+        final has = MenuNote.controls(gui.root).any((c) => ((c['TAG'] as String?) ?? '').toUpperCase() == MenuNote.tag);
+        out.writeln('  ${e.name}: ${has ? 'HAS the mod line' : 'no mod line'}, main menu: ${MenuNote.isMainMenu(gui)}');
+        for (final l in describeGui(gui).take(40)) {
+          out.writeln('    $l');
+        }
+      } catch (err) {
+        out.writeln('  ${e.name}: couldn\'t read it ($err)');
+      }
+    }
+    if (await tmp.exists()) await tmp.delete();
+  }
+
   /// PC KOTOR 1 binary models start with these two numbers after the
   /// 12-byte file header (the game's own routine addresses).
   static const pcModelMarks = (4273776, 4216096);
